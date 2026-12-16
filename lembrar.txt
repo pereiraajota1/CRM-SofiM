@@ -1,0 +1,9 @@
+uv run streamlit run app.py
+
+Quando salva o PDF e tem zero inicial, está apagando.
+
+
+A Home em pages barra zero underline Home ponto py mostra o nome do usuário no canto superior direito e no banner de boas-vindas. Por enquanto esse nome é um valor fixo de teste: Sofia, com a equipe Sofim. Ele vem de duas chaves da sessão do Streamlit, usuario underline nome e usuario underline equipe, e se elas não existirem, o código usa Sofia e Equipe Sofim como padrão. Quando o login for criado, ele só precisa gravar essas duas chaves em st ponto session underline state depois que a pessoa entrar. As iniciais do avatar e o primeiro nome do banner saem automáticos do nome. Não precisa mexer em mais nada na Home.
+Aproveita e anota também que orçamentos, receita e notas fiscais ainda são dados de exemplo, e que só os clientes vêm da planilha.
+
+Fazer um local de administrador para adicionar categorias 

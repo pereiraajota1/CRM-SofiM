@@ -1,16 +1,16 @@
-'''Modelo para orçamentos'''
+"""Modelo para orçamentos."""
 from dataclasses import dataclass
 from datetime import date
 
-from crm_sofim.utils.serializers import data_para_iso, para_data
+from crm_sofim.utils.serializers import data_para_iso, para_data, para_bool
 from crm_sofim.utils.validators import validar_status
 
-STATUS_ORCAMENTO = {"rascunho", "aprovado", "recusado"}
+STATUS_ORCAMENTO = {"rascunho", "enviado", "aprovado", "recusado"}
 
 
 @dataclass
 class Orcamento:
-    '''Orçamento de um cliente: custo de produção mais margem de lucro'''
+    """Orçamento de um cliente: custo de produção mais margem de lucro."""
 
     id: str
     cliente_id: str
@@ -18,28 +18,36 @@ class Orcamento:
     margem_percentual: float
     data_criacao: date | None = None
     status: str = "rascunho"
+    ativo: bool = True
 
     def __post_init__(self) -> None:
-        """Valida e padroniza os dados do orçamento após a criação."""
         if not self.cliente_id.strip():
             raise ValueError("O ID do cliente é obrigatório.")
+
         if not self.descricao.strip():
             raise ValueError("A descrição é obrigatória.")
+
         if self.margem_percentual < 0:
             raise ValueError("A margem não pode ser negativa.")
-        if not validar_status(self.status, STATUS_ORCAMENTO):
-            raise ValueError(f"Status inválido. Escolha entre: {', '.join(STATUS_ORCAMENTO)}.")
-        self.descricao = self.descricao.strip()
+
         self.status = self.status.strip().lower()
+
+        if not validar_status(self.status, STATUS_ORCAMENTO):
+            raise ValueError(
+                f"Status inválido. Escolha entre: {', '.join(sorted(STATUS_ORCAMENTO))}."
+            )
+
+        self.descricao = self.descricao.strip()
+
         if self.data_criacao is None:
             self.data_criacao = date.today()
 
     def preco_final(self, custo_total: float) -> float:
-        """Custo total mais a margem de lucro em cima."""
+        """Calcula o custo total acrescido da margem."""
         return custo_total * (1 + self.margem_percentual / 100)
 
     def to_dict(self) -> dict:
-        """Converte o orçamento para um dicionário pronto para o Google Sheets."""
+        """Converte o orçamento para o formato do Google Sheets."""
         return {
             "id": self.id,
             "cliente_id": self.cliente_id,
@@ -47,6 +55,7 @@ class Orcamento:
             "margem_percentual": self.margem_percentual,
             "data_criacao": data_para_iso(self.data_criacao),
             "status": self.status,
+            "ativo": self.ativo,
         }
 
     @classmethod
@@ -56,7 +65,9 @@ class Orcamento:
             id=str(data["id"]),
             cliente_id=str(data["cliente_id"]),
             descricao=str(data["descricao"]),
-            margem_percentual=float(data["margem_percentual"]),
+            margem_percentual=float(data["margem_percentual"] or 0),
             data_criacao=para_data(data["data_criacao"]),
-            status=str(data["status"]),
+            status=str(data["status"] or "rascunho"),
+            ativo=para_bool(data.get("ativo", True)),
         )
+    
