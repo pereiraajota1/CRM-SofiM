@@ -1,4 +1,6 @@
 import streamlit as st
+from crm_sofim.ui.tema import aplicar_tema
+aplicar_tema()
 
 from crm_sofim.models.cliente import Cliente
 from crm_sofim.services.sheets_service import SheetsService
