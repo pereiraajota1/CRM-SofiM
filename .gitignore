@@ -1,0 +1,17 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+# Segredos e credenciais
+*.json
+.streamlit/secrets.toml
+
+# Editor e sistema
+.vscode/
+.DS_Store

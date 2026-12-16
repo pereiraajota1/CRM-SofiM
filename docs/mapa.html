@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Mapa CRM Sofim</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;padding:20px}
+.raiz{background:#6c5ce7;padding:12px;border-radius:8px;display:inline-block;font-weight:bold}
+.grupo{margin:16px 0 0 24px;border-left:3px solid #6c5ce7;padding-left:16px}
+.grupo h3{margin:0 0 6px}
+.item{background:#222;margin:6px 0;padding:8px;border-radius:6px}
+.item b{color:#74b9ff}
+.futuro{opacity:.5}
+</style></head><body>
+<div class="raiz">CRM Sofim</div>
+<div class="grupo"><h3>models: os moldes dos dados</h3>
+<div class="item"><b>cliente.py</b> quem contrata a Sofim</div>
+<div class="item"><b>contrato.py</b> acordo com tipo, valor, desconto, prazo e revisões</div>
+<div class="item"><b>atividade.py</b> o que o contrato inclui e quanto já foi entregue</div>
+<div class="item"><b>pagamento.py</b> cada parcela, status e nota fiscal</div>
+</div>
+<div class="grupo"><h3>utils: ajudantes</h3>
+<div class="item"><b>validators.py</b> confere CPF, CNPJ, e-mail, valores e status</div>
+<div class="item"><b>serializers.py</b> traduz datas e verdadeiro/falso entre planilha e Python</div>
+</div>
+<div class="grupo futuro"><h3>services: próxima etapa</h3>
+<div class="item"><b>sheets_service.py</b> lê e grava no Google Sheets</div>
+</div>
+<div class="grupo"><h3>raiz</h3>
+<div class="item"><b>app.py</b> hoje testes, depois a tela em Streamlit</div>
+</div>
+<p>Ligações: contrato aponta pro cliente. Atividade e pagamento apontam pro contrato.</p>
+</body></html>
