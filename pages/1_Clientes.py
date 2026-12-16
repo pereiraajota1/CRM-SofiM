@@ -1,10 +1,11 @@
-"""Página de clientes do CRM Sofim: lista com busca, detalhes e cadastro."""
+"""Página de clientes do CRM SofiM: lista com busca, detalhes e cadastro."""
 import html
 from datetime import date
 
 import streamlit as st
 
 from crm_sofim.models.cliente import Cliente
+from crm_sofim.services.auth_service import exigir_login
 from crm_sofim.services.sheets_service import SheetsService
 from crm_sofim.ui.tema import aplicar_tema
 
@@ -48,6 +49,19 @@ CSS_CLIENTES = """
 }
 [class*="st-key-editar_"] button:hover, [class*="st-key-excluir_"] button:hover {
     background: #e8f1fb;
+}
+[class*="st-key-atualizar_lista"] button {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 4px 6px !important;
+    min-height: 0 !important;
+    color: #6e6e73 !important;
+    border-radius: 8px !important;
+}
+[class*="st-key-atualizar_lista"] button:hover {
+    background: rgba(0, 0, 0, 0.06) !important;
+    color: #1d1d1f !important;
 }
 [class*="st-key-abrir_"] button:hover p { color: #1d1d1f; }
 .rotulo-detalhe { font-size: 12px; color: #6e6e73; margin-bottom: 2px; }
@@ -398,8 +412,18 @@ def desenhar_linha(cliente: dict, indice: int) -> None:
 def desenhar_lista(clientes: list) -> None:
     """Mostra o cartão com a busca e a lista de clientes."""
     with st.container(border=True):
-        titulo, campo_busca = st.columns([3, 2])
+        titulo, btn_atualizar, campo_busca = st.columns(
+            [2.7, 0.3, 2], vertical_alignment="center"
+        )
         titulo.markdown("**Todos os clientes**")
+        if btn_atualizar.button(
+            "",
+            icon=":material/refresh:",
+            key="atualizar_lista_clientes",
+            help="Atualizar lista",
+        ):
+            st.cache_data.clear()
+            st.rerun()
         busca = campo_busca.text_input(
             "Buscar", placeholder="Buscar registros", label_visibility="collapsed"
         )
@@ -421,13 +445,17 @@ def desenhar_lista(clientes: list) -> None:
 
 def main() -> None:
     """Monta a página de clientes inteira."""
+    servico = obter_servico()
+    exigir_login(servico)
+
     st.markdown(CSS_CLIENTES, unsafe_allow_html=True)
+
     if "aviso" in st.session_state:
         st.success(st.session_state.pop("aviso"))
-    clientes = obter_servico().listar("clientes")
+    clientes = servico.listar("clientes")
     desenhar_cabecalho()
     desenhar_lista(clientes)
-    st.caption("Sofim · Gestão para quem transforma.")
+    st.caption("SofiM · Gestão para quem transforma.")
 
 
 main()

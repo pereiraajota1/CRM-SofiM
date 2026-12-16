@@ -7,3 +7,9 @@ A Home em pages barra zero underline Home ponto py mostra o nome do usuário no 
 Aproveita e anota também que orçamentos, receita e notas fiscais ainda são dados de exemplo, e que só os clientes vêm da planilha.
 
 Fazer um local de administrador para adicionar categorias 
+
+
+O que falta da sua lista
+5. Home com dados reais: dá para ler orçamentos e itens pelo listar e calcular receita com calcular_valor.
+6. Centralizar funções auxiliares: para_numero, formatar_moeda, texto_seguro etc. podem ir para um módulo como crm_sofim/utils.py.
+7. Login: necessário antes de publicar. O Streamlit tem autenticação nativa (st.login) e também dá para fazer uma senha simples via st.secrets.

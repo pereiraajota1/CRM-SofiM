@@ -2,6 +2,7 @@
 import pandas as pd
 import streamlit as st
 
+from crm_sofim.services.auth_service import exigir_login
 from crm_sofim.services.sheets_service import SheetsService
 from crm_sofim.ui.tema import aplicar_tema
 
@@ -141,12 +142,12 @@ def desenhar_topo(usuario: str, equipe: str) -> None:
 
 
 def desenhar_banner(usuario: str) -> None:
-    """Mostra o banner de boas-vindas e o botão que leva aos orçamentos."""
+    """Mostra a tarja principal com o nome da pessoa e o botão de novo orçamento."""
     st.markdown(
         f"""
 <div class="banner">
   <span class="selo">Painel de gestão</span>
-  <h1>Olá, {usuario.split()[0]}<em>.</em></h1>
+  <h1>Olá, {usuario}<em>.</em></h1>
   <p>Seu trabalho transforma. A gestão pode ser mais simples.</p>
 </div>
 """,
@@ -242,13 +243,15 @@ def desenhar_recentes(orcamentos: pd.DataFrame) -> None:
 
 def main() -> None:
     """Monta a página inicial inteira."""
+    servico = obter_servico()
+    exigir_login(servico)
+
     st.markdown(CSS_HOME, unsafe_allow_html=True)
 
-    # Quando existir login, basta preencher estas duas chaves na sessão.
-    usuario = st.session_state.get("usuario_nome", "Sofia")
+    usuario = st.session_state["usuario_nome"]
     equipe = st.session_state.get("usuario_equipe", "Equipe Sofim")
 
-    clientes = obter_servico().listar("clientes")
+    clientes = servico.listar("clientes")
     orcamentos = orcamentos_demo()
     receita = receita_demo()
 
