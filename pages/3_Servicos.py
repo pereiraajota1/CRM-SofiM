@@ -8,36 +8,94 @@ from crm_sofim.services.auth_service import exigir_login
 from crm_sofim.services.sheets_service import SheetsService
 from crm_sofim.ui.tema import aplicar_tema
 
+# ==============================================================================
+# Configuração inicial, constantes e CSS
+# ==============================================================================
+
 aplicar_tema()
+
+UNIDADES_SERVICO = ["serviço", "hora", "dia", "unidade", "km"]
+
+# Fonte única das proporções para manter cabeçalho e linhas alinhados
+COLUNAS_TABELA = [1.9, 1.7, 0.8, 0.9, 0.95]
+ROTULOS_TABELA = ["Serviço", "Composição interna", "Unidade", "Custo base", ""]
 
 CSS_SERVICOS = """
 <style>
-.block-container { max-width: 100%; padding: 4rem 3rem 2rem 3rem; }
+.block-container {
+    max-width: 100%;
+    padding: 4rem 3rem 2rem 3rem;
+}
+
+/* Cabeçalho da página */
 .cabecalho-pagina .sobretitulo {
-    font-size: 11px; letter-spacing: 0.8px; text-transform: uppercase;
-    color: #0066cc; font-weight: 600; margin-bottom: 4px;
+    font-size: 11px;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: #0066cc;
+    font-weight: 600;
+    margin-bottom: 4px;
 }
 .cabecalho-pagina h1 { margin: 0 0 4px 0; }
 .cabecalho-pagina p { color: #6e6e73; margin: 0 0 16px 0; font-size: 15px; }
+
+/* Cabeçalho e células da tabela */
 .cabecalho-tabela {
-    display: flex; font-size: 12px; color: #6e6e73; font-weight: 500;
-    padding: 12px 16px; background: #f5f5f7; border-radius: 11px;
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    font-size: 12px;
+    color: #6e6e73;
+    font-weight: 500;
+    padding: 12px 16px;
+    background: #f5f5f7;
+    border-radius: 11px;
     margin-top: 8px;
 }
-.cabecalho-tabela div { flex: 1; }
-.cabecalho-tabela div:last-child { flex: 0 0 90px; }
 .celula { padding: 10px 0; font-size: 15px; color: #1d1d1f; }
 .celula-forte { padding: 10px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; }
-.celula-nome { padding: 6px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; line-height: 1.2; }
+.celula-nome {
+    padding: 6px 0 6px 16px;
+    font-size: 15px;
+    color: #1d1d1f;
+    font-weight: 600;
+    line-height: 1.2;
+}
 .celula-sub { font-size: 12px; color: #6e6e73; font-weight: 400; }
 .vazio { color: #6e6e73; padding: 24px 16px; }
-[class*="st-key-editar_srv_"] button, [class*="st-key-excluir_srv_"] button {
-    background: transparent; border: none; padding: 4px 8px;
-    min-height: 0; border-radius: 8px;
+
+/* Botões de ação da linha (editar / excluir) */
+[class*="st-key-editar_srv_"],
+[class*="st-key-excluir_srv_"] {
+    display: flex;
+    justify-content: center;
 }
-[class*="st-key-editar_srv_"] button:hover, [class*="st-key-excluir_srv_"] button:hover {
-    background: #e8f1fb;
+[class*="st-key-editar_srv_"] button,
+[class*="st-key-excluir_srv_"] button {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 6px !important;
+    min-width: 34px !important;
+    min-height: 34px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 1 !important;
+    border-radius: 8px !important;
+    color: #6e6e73 !important;
+    overflow: visible !important;
 }
+[class*="st-key-editar_srv_"] button:hover {
+    background: #e8f1fb !important;
+    color: #0066cc !important;
+}
+[class*="st-key-excluir_srv_"] button:hover {
+    background: #fdecec !important;
+    color: #d93025 !important;
+}
+
+/* Botão de atualizar lista */
 [class*="st-key-atualizar_lista_servicos"] button {
     background: transparent !important;
     border: none !important;
@@ -54,8 +112,10 @@ CSS_SERVICOS = """
 </style>
 """
 
-UNIDADES_SERVICO = ["serviço", "hora", "dia", "unidade", "km"]
 
+# ==============================================================================
+# Serviço de dados e funções utilitárias
+# ==============================================================================
 
 @st.cache_resource
 def obter_servico() -> SheetsService:
@@ -74,15 +134,18 @@ def proximo_id(servico: SheetsService) -> str:
 
 
 def texto_seguro(valor: object) -> str:
+    """Escapa texto para exibição segura em HTML, usando travessão quando vazio."""
     texto = str(valor).strip() if valor is not None else ""
     return html.escape(texto) if texto else "—"
 
 
 def texto_puro(valor: object) -> str:
+    """Converte um valor qualquer em string limpa."""
     return "" if valor is None else str(valor).strip()
 
 
 def para_numero(valor: object) -> float:
+    """Converte valores numéricos ou formatados em real (R$) para float."""
     texto = str(valor).strip().replace("R$", "").replace(" ", "")
     if not texto:
         return 0.0
@@ -95,15 +158,38 @@ def para_numero(valor: object) -> float:
 
 
 def formatar_moeda(valor: float) -> str:
+    """Formata um float no padrão monetário brasileiro."""
     texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"R$ {texto}"
 
 
 def esta_ativo(registro: dict) -> bool:
+    """Retorna False apenas se o serviço tiver sido desativado logicamente."""
     return str(registro.get("ativo", True)).strip().lower() not in (
-        "false", "0", "não", "nao"
+        "false",
+        "0",
+        "não",
+        "nao",
     )
 
+
+def filtrar(servicos: list, busca: str) -> list:
+    """Filtra serviços por nome, composição interna ou código."""
+    termo = busca.strip().lower()
+    if not termo:
+        return servicos
+    return [
+        s
+        for s in servicos
+        if termo in str(s.get("nome", "")).lower()
+        or termo in str(s.get("composicao_interna", "")).lower()
+        or termo in str(s.get("id", "")).lower()
+    ]
+
+
+# ==============================================================================
+# Diálogos (cadastro, edição e exclusão)
+# ==============================================================================
 
 @st.dialog("Novo serviço", width="large")
 def novo_servico() -> None:
@@ -111,9 +197,17 @@ def novo_servico() -> None:
     servico_sheets = obter_servico()
     with st.form("form_novo_servico"):
         col1, col2, col3 = st.columns([2, 1, 1])
-        nome = col1.text_input("Nome do serviço (aparece ao cliente)", placeholder="Ex.: Gravação de vídeo")
+        nome = col1.text_input(
+            "Nome do serviço (aparece ao cliente)",
+            placeholder="Ex.: Gravação de vídeo",
+        )
         unidade = col2.selectbox("Unidade", UNIDADES_SERVICO)
-        custo_base = col3.number_input("Custo fixo base (R$)", min_value=0.0, value=0.0, step=10.0)
+        custo_base = col3.number_input(
+            "Custo fixo base (R$)",
+            min_value=0.0,
+            value=0.0,
+            step=10.0,
+        )
 
         descricao = st.text_input(
             "Descrição para a proposta (opcional)",
@@ -149,7 +243,11 @@ def editar_servico(registro: dict) -> None:
     """Edita um serviço existente no catálogo."""
     id_srv = texto_puro(registro.get("id"))
     unidade_atual = texto_puro(registro.get("unidade")).lower()
-    idx_unidade = UNIDADES_SERVICO.index(unidade_atual) if unidade_atual in UNIDADES_SERVICO else 0
+    idx_unidade = (
+        UNIDADES_SERVICO.index(unidade_atual)
+        if unidade_atual in UNIDADES_SERVICO
+        else 0
+    )
 
     with st.form(f"form_edit_srv_{id_srv}"):
         col1, col2, col3 = st.columns([2, 1, 1])
@@ -192,12 +290,20 @@ def editar_servico(registro: dict) -> None:
 
 @st.dialog("Excluir serviço")
 def confirmar_exclusao(registro: dict) -> None:
+    """Desativa o serviço no catálogo após confirmação explícita."""
     nome = registro.get("nome") or "este serviço"
     id_srv = texto_puro(registro.get("id"))
-    st.markdown(f"Você vai excluir **{nome}**. Ele sai do catálogo, mas permanece na planilha.")
+
+    st.markdown(
+        f"Você vai excluir **{nome}**. Ele sai do catálogo, mas permanece na planilha."
+    )
     with st.form(f"form_del_srv_{id_srv}"):
-        palavra = st.text_input("Digite confirmo e aperte Enter", key=f"palavra_srv_{id_srv}")
+        palavra = st.text_input(
+            "Digite confirmo e aperte Enter",
+            key=f"palavra_srv_{id_srv}",
+        )
         enviado = st.form_submit_button("Excluir")
+
     if enviado:
         if palavra.strip().lower() != "confirmo":
             st.error("Digite exatamente: confirmo")
@@ -212,19 +318,12 @@ def confirmar_exclusao(registro: dict) -> None:
             st.error(str(erro))
 
 
-def filtrar(servicos: list, busca: str) -> list:
-    termo = busca.strip().lower()
-    if not termo:
-        return servicos
-    return [
-        s for s in servicos
-        if termo in str(s.get("nome", "")).lower()
-        or termo in str(s.get("composicao_interna", "")).lower()
-        or termo in str(s.get("id", "")).lower()
-    ]
-
+# ==============================================================================
+# Componentes da interface
+# ==============================================================================
 
 def desenhar_cabecalho() -> None:
+    """Renderiza título da página e botão de novo serviço."""
     esquerda, direita = st.columns([4, 1])
     with esquerda:
         st.markdown(
@@ -239,34 +338,63 @@ def desenhar_cabecalho() -> None:
             novo_servico()
 
 
+def desenhar_cabecalho_tabela() -> None:
+    """Renderiza o cabeçalho da tabela usando as mesmas proporções das linhas."""
+    colunas_html = "".join(
+        f"<div style='flex:{peso};'>{rotulo}</div>"
+        for peso, rotulo in zip(COLUNAS_TABELA, ROTULOS_TABELA)
+    )
+    st.markdown(
+        f"<div class='cabecalho-tabela'>{colunas_html}</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def desenhar_linha(registro: dict, indice: int) -> None:
-    nome, composicao, unidade, custo, acoes = st.columns([1.4, 1.5, 0.7, 0.8, 0.4])
-    nome.markdown(
+    """Renderiza uma linha do catálogo com os botões de editar e excluir."""
+    col_nome, col_comp, col_unid, col_custo, col_acoes = st.columns(
+        COLUNAS_TABELA, vertical_alignment="center"
+    )
+    id_srv = texto_puro(registro.get("id")) or str(indice)
+
+    col_nome.markdown(
         f"<div class='celula-nome'>{texto_seguro(registro.get('nome'))}"
         f"<div class='celula-sub'>{texto_seguro(registro.get('id'))}</div></div>",
         unsafe_allow_html=True,
     )
-    composicao.markdown(
+    col_comp.markdown(
         f"<div class='celula'>{texto_seguro(registro.get('composicao_interna'))}</div>",
         unsafe_allow_html=True,
     )
-    unidade.markdown(
+    col_unid.markdown(
         f"<div class='celula'>{texto_seguro(registro.get('unidade'))}</div>",
         unsafe_allow_html=True,
     )
-    custo.markdown(
+    col_custo.markdown(
         f"<div class='celula-forte'>{formatar_moeda(para_numero(registro.get('custo_base')))}</div>",
         unsafe_allow_html=True,
     )
-    with acoes:
-        icone_editar, icone_excluir = st.columns(2)
-        if icone_editar.button("✏️", key=f"editar_srv_{indice}", help="Editar serviço"):
+
+    with col_acoes:
+        btn_editar, btn_excluir = st.columns(2, vertical_alignment="center")
+        if btn_editar.button(
+            "",
+            icon=":material/edit:",
+            key=f"editar_srv_{id_srv}_{indice}",
+            help="Editar serviço",
+        ):
             editar_servico(registro)
-        if icone_excluir.button("🗑️", key=f"excluir_srv_{indice}", help="Excluir serviço"):
+        if btn_excluir.button(
+            "",
+            icon=":material/delete:",
+            key=f"excluir_srv_{id_srv}_{indice}",
+            help="Excluir serviço",
+        ):
             confirmar_exclusao(registro)
 
 
 def desenhar_lista(servicos: list) -> None:
+    """Renderiza o card com busca, botão de atualizar e tabela de serviços."""
     with st.container(border=True):
         titulo, btn_atualizar, campo_busca = st.columns(
             [2.7, 0.3, 2], vertical_alignment="center"
@@ -281,13 +409,13 @@ def desenhar_lista(servicos: list) -> None:
             st.cache_data.clear()
             st.rerun()
         busca = campo_busca.text_input(
-            "Buscar", placeholder="Buscar serviços", label_visibility="collapsed"
+            "Buscar",
+            placeholder="Buscar serviços",
+            label_visibility="collapsed",
         )
-        st.markdown(
-            "<div class='cabecalho-tabela'><div>Serviço</div><div>Composição interna</div>"
-            "<div>Unidade</div><div>Custo base</div><div></div></div>",
-            unsafe_allow_html=True,
-        )
+
+        desenhar_cabecalho_tabela()
+
         ativos = [s for s in servicos if esta_ativo(s)]
         encontrados = filtrar(ativos, busca)
         if not encontrados:
@@ -295,9 +423,15 @@ def desenhar_lista(servicos: list) -> None:
                 "<div class='vazio'>Nenhum serviço cadastrado ainda.</div>",
                 unsafe_allow_html=True,
             )
+            return
+
         for indice, registro in enumerate(encontrados):
             desenhar_linha(registro, indice)
 
+
+# ==============================================================================
+# Ponto de entrada
+# ==============================================================================
 
 def main() -> None:
     servico = obter_servico()
@@ -307,6 +441,7 @@ def main() -> None:
 
     if "aviso" in st.session_state:
         st.success(st.session_state.pop("aviso"))
+
     servicos = servico.listar("servicos")
     desenhar_cabecalho()
     desenhar_lista(servicos)
