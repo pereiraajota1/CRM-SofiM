@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
     "gspread>=6.2.1",
+    "streamlit>=1.68.0",
 ]
 
 [project.scripts]
