@@ -1,11 +1,11 @@
-"""Ponto de entrada do CRM Sofim: configura a página e monta a navegação."""
+"""Ponto de entrada do CRM SofiM: configura a página e monta a navegação."""
 import streamlit as st
 
 from crm_sofim.services.auth_service import tela_login
 from crm_sofim.services.sheets_service import SheetsService
 from crm_sofim.ui.tema import aplicar_tema, desenhar_rodape_sidebar
 
-st.set_page_config(page_title="CRM Sofim", page_icon="📋", layout="wide")
+st.set_page_config(page_title="CRM SofiM", page_icon="📋", layout="wide")
 
 
 @st.cache_resource
@@ -26,6 +26,7 @@ def main() -> None:
         st.Page("pages/0_Home.py", title="Início", icon="🏠", default=True),
         st.Page("pages/1_Clientes.py", title="Clientes", icon="👥"),
         st.Page("pages/2_Orcamentos.py", title="Orçamentos", icon="📄"),
+        st.Page("pages/3_Servicos.py", title="Serviços", icon="🛠️"),
     ]
     navegacao = st.navigation(paginas)
 
