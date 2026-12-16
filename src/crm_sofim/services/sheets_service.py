@@ -11,8 +11,11 @@ SEGUNDOS_CACHE = 30
 
 @st.cache_resource
 def _abrir_planilha(nome_planilha: str):
-    """Conecta com a conta de serviço e abre a planilha, uma vez só."""
-    cliente = gspread.service_account(filename=str(CHAVE))
+    """Conecta com a conta de serviço via st.secrets (nuvem) ou chave.json (local)."""
+    if "gcp_service_account" in st.secrets:
+        cliente = gspread.service_account_from_dict(dict(st.secrets["gcp_service_account"]))
+    else:
+        cliente = gspread.service_account(filename=str(CHAVE))
     return cliente.open(nome_planilha)
 
 
