@@ -85,9 +85,10 @@ STATUS_CLASSE = {
     "rascunho": "etiqueta-rascunho",
     "enviado": "etiqueta-enviado",
     "aprovado": "etiqueta-aprovado",
+    "contrato gerado": "etiqueta-aprovado",
     "recusado": "etiqueta-recusado",
 }
-STATUS_OPCOES = ["Rascunho", "Enviado", "Aprovado", "Recusado"]
+STATUS_OPCOES = ["Rascunho", "Enviado", "Aprovado", "Contrato gerado", "Recusado"]
 CATEGORIAS_VARIAVEIS = [
     "Deslocamento",
     "Alimentação",
