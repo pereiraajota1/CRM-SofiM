@@ -1,6 +1,7 @@
-"""Serviço de autenticação: hash de senha, login, cadastro e proteção de páginas."""
+"""Serviço de autenticação: hash de senha, login, governança e proteção de páginas."""
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import date
 
@@ -14,6 +15,8 @@ OPCOES_PERFIL = {
     "financeiro": "Financeiro",
     "operacao": "Operação / Membro",
 }
+
+MIN_TAMANHO_SENHA = 8
 
 CSS_LOGIN = """
 <style>
@@ -40,6 +43,13 @@ CSS_LOGIN = """
     color: #1d1d1f;
 }
 .cabecalho-login p { margin: 0; color: #6e6e73; font-size: 15px; }
+.aviso-acesso {
+    text-align: center;
+    color: #6e6e73;
+    font-size: 12.5px;
+    margin-top: 14px;
+    line-height: 1.4;
+}
 .rodape-login {
     text-align: center; color: #6e6e73; font-size: 13px; margin-top: 24px;
 }
@@ -47,10 +57,17 @@ CSS_LOGIN = """
 """
 
 
+def email_valido(email: str) -> bool:
+    """Validação básica de formato de e-mail."""
+    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email.strip().lower()))
+
+
 def gerar_hash_senha(senha: str) -> str:
     """Cria um hash seguro com salt aleatório (formato: salt$hash)."""
-    if len(senha) < 4:
-        raise ValueError("A senha deve ter pelo menos 4 caracteres.")
+    if len(senha) < MIN_TAMANHO_SENHA:
+        raise ValueError(
+            f"A senha deve ter pelo menos {MIN_TAMANHO_SENHA} caracteres."
+        )
     salt = secrets.token_hex(16)
     chave = hashlib.pbkdf2_hmac(
         "sha256", senha.encode("utf-8"), salt.encode("utf-8"), 100_000
@@ -67,6 +84,43 @@ def verificar_senha(senha_digitada: str, senha_armazenada: str) -> bool:
         "sha256", senha_digitada.encode("utf-8"), salt.encode("utf-8"), 100_000
     )
     return hmac.compare_digest(chave.hex(), hash_salvo)
+
+
+def obter_super_admins() -> set[str]:
+    """Lê a lista de e-mails de Admin principal em st.secrets['governanca']."""
+    try:
+        bruto = st.secrets.get("governanca", {}).get("super_admins", [])
+    except Exception:
+        return set()
+
+    if isinstance(bruto, str):
+        itens = bruto.split(",")
+    else:
+        try:
+            itens = list(bruto)
+        except TypeError:
+            return set()
+
+    return {str(e).strip().lower() for e in itens if str(e).strip()}
+
+
+def eh_super_admin(email: str | None = None) -> bool:
+    """Retorna True se o e-mail informado (ou da sessão) for Admin principal."""
+    if email is None:
+        if not st.session_state.get("logado"):
+            return False
+        alvo = str(st.session_state.get("usuario_email", "")).strip().lower()
+    else:
+        alvo = str(email).strip().lower()
+    return bool(alvo and alvo in obter_super_admins())
+
+
+def eh_admin() -> bool:
+    """Retorna True se o usuário logado for Admin principal ou perfil 'gestao'."""
+    if not st.session_state.get("logado"):
+        return False
+    perfil = str(st.session_state.get("usuario_perfil", "")).strip().lower()
+    return perfil == "gestao" or eh_super_admin()
 
 
 def _proximo_id_usuario(servico: SheetsService) -> str:
@@ -89,6 +143,17 @@ def _iniciar_sessao(usuario: Usuario) -> None:
     st.session_state["usuario_perfil"] = usuario.perfil
 
 
+def atualizar_sessao_usuario(
+    usuario_id: str, nome: str, email: str, equipe: str, perfil: str
+) -> None:
+    """Atualiza o session_state se a pessoa editada for a mesma que está logada."""
+    if str(st.session_state.get("usuario_id", "")) == str(usuario_id):
+        st.session_state["usuario_nome"] = nome
+        st.session_state["usuario_email"] = email
+        st.session_state["usuario_equipe"] = equipe
+        st.session_state["usuario_perfil"] = perfil
+
+
 def encerrar_sessao() -> None:
     """Limpa a sessão e volta para a tela de login."""
     for chave in (
@@ -98,6 +163,7 @@ def encerrar_sessao() -> None:
         "usuario_email",
         "usuario_equipe",
         "usuario_perfil",
+        "aba_log_usuarios_pronta",
     ):
         st.session_state.pop(chave, None)
     st.rerun()
@@ -128,24 +194,38 @@ def cadastrar_usuario(
     senha: str,
     confirmar_senha: str,
     perfil: str,
+    equipe: str = "Equipe SofiM",
+    ativo: bool = True,
 ) -> Usuario:
     """Valida, cria o hash da senha e salva o novo usuário na planilha."""
+    nome_limpo = nome.strip()
+    if not nome_limpo:
+        raise ValueError("Informe o nome completo.")
+
+    email_limpo = email.strip().lower()
+    if not email_valido(email_limpo):
+        raise ValueError("Informe um e-mail válido.")
+
+    if perfil not in OPCOES_PERFIL:
+        raise ValueError("Perfil de acesso inválido.")
+
     if senha != confirmar_senha:
         raise ValueError("As senhas não coincidem.")
 
-    email_limpo = email.strip().lower()
     for linha in servico.listar("usuarios"):
         if str(linha.get("email", "")).strip().lower() == email_limpo:
             raise ValueError("Já existe uma conta cadastrada com este e-mail.")
 
+    equipe_limpa = equipe.strip() or "Equipe SofiM"
+
     novo_usuario = Usuario(
         id=_proximo_id_usuario(servico),
-        nome=nome,
+        nome=nome_limpo,
         email=email_limpo,
         senha_hash=gerar_hash_senha(senha),
-        equipe="Equipe SofiM",
+        equipe=equipe_limpa,
         perfil=perfil,
-        ativo=True,
+        ativo=ativo,
         data_cadastro=date.today(),
     )
     servico.inserir("usuarios", novo_usuario.to_dict())
@@ -153,20 +233,18 @@ def cadastrar_usuario(
 
 
 def tela_login(servico: SheetsService) -> None:
-    """Desenha a tela de acesso com abas de Entrar e Criar conta."""
+    """Desenha a tela de acesso restrito (sem auto-cadastro público)."""
     st.markdown(CSS_LOGIN, unsafe_allow_html=True)
     st.markdown(
         "<div class='cabecalho-login'>"
         "<div class='marca'>SofiM<em>.</em></div>"
         "<h1>Bem-vindo de volta</h1>"
-        "<p>Entre com sua conta ou cadastre-se para acessar o CRM.</p>"
+        "<p>Entre com sua conta autorizada para acessar o CRM.</p>"
         "</div>",
         unsafe_allow_html=True,
     )
 
-    aba_entrar, aba_cadastrar = st.tabs(["Entrar", "Criar conta"])
-
-    with aba_entrar:
+    with st.container(border=True):
         with st.form("form_login"):
             email = st.text_input("E-mail", placeholder="voce@exemplo.com")
             senha = st.text_input("Senha", type="password")
@@ -181,29 +259,13 @@ def tela_login(servico: SheetsService) -> None:
             except ValueError as erro:
                 st.error(str(erro))
 
-    with aba_cadastrar:
-        with st.form("form_cadastro_usuario"):
-            nome = st.text_input("Nome completo", placeholder="Ex.: Maria Dias")
-            email_cad = st.text_input("E-mail", placeholder="maria@exemplo.com")
-            perfil = st.selectbox(
-                "Área de atuação",
-                options=list(OPCOES_PERFIL.keys()),
-                format_func=lambda k: OPCOES_PERFIL[k],
-            )
-            senha_cad = st.text_input("Senha", type="password")
-            senha_conf = st.text_input("Confirmar senha", type="password")
-            cadastrar = st.form_submit_button(
-                "Criar conta e entrar", type="primary", use_container_width=True
-            )
-        if cadastrar:
-            try:
-                usuario = cadastrar_usuario(
-                    servico, nome, email_cad, senha_cad, senha_conf, perfil
-                )
-                _iniciar_sessao(usuario)
-                st.rerun()
-            except ValueError as erro:
-                st.error(str(erro))
+        st.markdown(
+            "<div class='aviso-acesso'>"
+            "Acesso restrito. Novos cadastros e redefinições de senha são "
+            "realizados exclusivamente pela administração da SofiM."
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
     st.markdown(
         "<div class='rodape-login'>SofiM · Gestão para quem transforma.</div>",
@@ -215,4 +277,37 @@ def exigir_login(servico: SheetsService) -> None:
     """Bloqueia qualquer página até que o login seja feito."""
     if not st.session_state.get("logado"):
         tela_login(servico)
+        st.stop()
+
+
+def exigir_admin(servico: SheetsService) -> None:
+    """Exige login e valida permissão administrativa diretamente na planilha."""
+    exigir_login(servico)
+
+    id_sessao = str(st.session_state.get("usuario_id", "")).strip()
+    email_sessao = str(st.session_state.get("usuario_email", "")).strip().lower()
+
+    for linha in servico.listar("usuarios"):
+        if str(linha.get("id", "")).strip() == id_sessao:
+            usuario_atual = Usuario.from_dict(linha)
+            if not usuario_atual.ativo:
+                st.error("Sua conta foi desativada pela administração.")
+                if st.button("Voltar ao login", key="btn_sair_desativado"):
+                    encerrar_sessao()
+                st.stop()
+            atualizar_sessao_usuario(
+                usuario_atual.id,
+                usuario_atual.nome,
+                usuario_atual.email,
+                usuario_atual.equipe,
+                usuario_atual.perfil,
+            )
+            email_sessao = usuario_atual.email.strip().lower()
+            break
+
+    if not (eh_admin() or eh_super_admin(email_sessao)):
+        st.error(
+            "Acesso restrito. Esta página é exclusiva para usuários autorizados "
+            "(Gestão / Admin)."
+        )
         st.stop()
