@@ -17,7 +17,7 @@ aplicar_tema()
 UNIDADES_SERVICO = ["serviço", "hora", "dia", "unidade", "km"]
 
 # Fonte única das proporções para manter cabeçalho e linhas alinhados
-COLUNAS_TABELA = [1.9, 1.7, 0.8, 0.9, 0.95]
+COLUNAS_TABELA = [1.9, 1.7, 0.8, 0.9, 0.8]
 ROTULOS_TABELA = ["Serviço", "Composição interna", "Unidade", "Custo base", ""]
 
 CSS_SERVICOS = """
@@ -64,35 +64,21 @@ CSS_SERVICOS = """
 .celula-sub { font-size: 12px; color: #6e6e73; font-weight: 400; }
 .vazio { color: #6e6e73; padding: 24px 16px; }
 
-/* Botões de ação da linha (editar / excluir) */
-[class*="st-key-editar_srv_"],
-[class*="st-key-excluir_srv_"] {
-    display: flex;
-    justify-content: center;
-}
+/* Botões de ação da linha (mesmo padrão da página Clientes) */
 [class*="st-key-editar_srv_"] button,
 [class*="st-key-excluir_srv_"] button {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 6px !important;
-    min-width: 34px !important;
-    min-height: 34px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    line-height: 1 !important;
-    border-radius: 8px !important;
-    color: #6e6e73 !important;
-    overflow: visible !important;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 4px 8px;
+    min-height: 0;
+    border-radius: 8px;
+    white-space: nowrap;
+    overflow: visible;
 }
-[class*="st-key-editar_srv_"] button:hover {
-    background: #e8f1fb !important;
-    color: #0066cc !important;
-}
+[class*="st-key-editar_srv_"] button:hover,
 [class*="st-key-excluir_srv_"] button:hover {
-    background: #fdecec !important;
-    color: #d93025 !important;
+    background: #e8f1fb;
 }
 
 /* Botão de atualizar lista */
@@ -376,17 +362,15 @@ def desenhar_linha(registro: dict, indice: int) -> None:
     )
 
     with col_acoes:
-        btn_editar, btn_excluir = st.columns(2, vertical_alignment="center")
-        if btn_editar.button(
-            "",
-            icon=":material/edit:",
+        icone_editar, icone_excluir = st.columns(2, vertical_alignment="center")
+        if icone_editar.button(
+            "✏️",
             key=f"editar_srv_{id_srv}_{indice}",
             help="Editar serviço",
         ):
             editar_servico(registro)
-        if btn_excluir.button(
-            "",
-            icon=":material/delete:",
+        if icone_excluir.button(
+            "🗑️",
             key=f"excluir_srv_{id_srv}_{indice}",
             help="Excluir serviço",
         ):
