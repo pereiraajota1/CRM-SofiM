@@ -1,12 +1,29 @@
 """Modelo de domínio de Serviço e Pacote do catálogo SofiM."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from crm_sofim.models.precificacao import ConfigPrecificacao, para_bool, para_float
 
 UNIDADES_SERVICO = ("serviço", "hora", "dia", "unidade", "km")
 TIPOS_SERVICO = ("servico", "pacote")
+
+
+def _texto_limpo(valor: object) -> str:
+    """Converte valor em texto limpo, tratando None e NaN como vazio."""
+    if valor is None:
+        return ""
+    if isinstance(valor, float) and math.isnan(valor):
+        return ""
+    texto = str(valor).strip()
+    return "" if texto.lower() == "nan" else texto
+
+
+def _float_seguro(valor: object) -> float:
+    """Converte valor para float finito, retornando 0.0 em caso de NaN/Inf."""
+    numero = para_float(valor)
+    return numero if math.isfinite(numero) else 0.0
 
 
 @dataclass
@@ -27,17 +44,21 @@ class Servico:
     preco_praticado: float = 0.0
 
     def __post_init__(self) -> None:
-        self.id = str(self.id or "").strip()
-        self.nome = str(self.nome or "").strip()
-        self.descricao = str(self.descricao or "").strip()
-        self.unidade = str(self.unidade or "serviço").strip().lower()
-        self.composicao_interna = str(self.composicao_interna or "").strip()
+        self.id = _texto_limpo(self.id)
+        self.nome = _texto_limpo(self.nome)
+        self.descricao = _texto_limpo(self.descricao)
+        self.unidade = _texto_limpo(self.unidade).lower() or "serviço"
+        if self.unidade == "servico":
+            self.unidade = "serviço"
+        self.composicao_interna = _texto_limpo(self.composicao_interna)
         self.ativo = para_bool(self.ativo, padrao=True)
-        self.tipo = str(self.tipo or "servico").strip().lower()
-        self.custo_base = para_float(self.custo_base)
-        self.custo_direto = para_float(self.custo_direto)
-        self.horas_estimadas = para_float(self.horas_estimadas)
-        self.preco_praticado = para_float(self.preco_praticado)
+        self.tipo = _texto_limpo(self.tipo).lower() or "servico"
+        if self.tipo == "serviço":
+            self.tipo = "servico"
+        self.custo_base = _float_seguro(self.custo_base)
+        self.custo_direto = _float_seguro(self.custo_direto)
+        self.horas_estimadas = _float_seguro(self.horas_estimadas)
+        self.preco_praticado = _float_seguro(self.preco_praticado)
         self.validar()
 
     def validar(self) -> None:
@@ -115,15 +136,15 @@ class Servico:
     @classmethod
     def from_dict(cls, dados: dict) -> "Servico":
         return cls(
-            id=str(dados.get("id") or ""),
-            nome=str(dados.get("nome") or ""),
-            descricao=str(dados.get("descricao") or ""),
-            unidade=str(dados.get("unidade") or "serviço"),
-            custo_base=para_float(dados.get("custo_base")),
-            composicao_interna=str(dados.get("composicao_interna") or ""),
-            ativo=para_bool(dados.get("ativo"), padrao=True),
-            tipo=str(dados.get("tipo") or "servico"),
-            custo_direto=para_float(dados.get("custo_direto")),
-            horas_estimadas=para_float(dados.get("horas_estimadas")),
-            preco_praticado=para_float(dados.get("preco_praticado")),
+            id=dados.get("id"),
+            nome=dados.get("nome"),
+            descricao=dados.get("descricao"),
+            unidade=dados.get("unidade"),
+            custo_base=dados.get("custo_base"),
+            composicao_interna=dados.get("composicao_interna"),
+            ativo=dados.get("ativo", True),
+            tipo=dados.get("tipo"),
+            custo_direto=dados.get("custo_direto"),
+            horas_estimadas=dados.get("horas_estimadas"),
+            preco_praticado=dados.get("preco_praticado"),
         )
