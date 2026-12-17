@@ -14,5 +14,3 @@ O que falta da sua lista
 6. Centralizar funções auxiliares: para_numero, formatar_moeda, texto_seguro etc. podem ir para um módulo como crm_sofim/utils.py.
 7. Login: necessário antes de publicar. O Streamlit tem autenticação nativa (st.login) e também dá para fazer uma senha simples via st.secrets.
 
-
-https://script.google.com/macros/s/AKfycbz3zUyohD8TxUtIXdqyIYal9gSobeWn8tn36tsb00d8-nBnw0XNmMiC8ghYBe4R7Oq4cw/exec
