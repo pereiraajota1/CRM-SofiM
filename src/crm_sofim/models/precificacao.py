@@ -1,59 +1,13 @@
-"""Modelo de domínio de precificação baseado no método Sebrae (Custeio por Absorção, Mark-up Divisor, DRE Unitária e PE)."""
+"""Modelo de domínio de precificação (método Sebrae: absorção, mark-up divisor, DRE unitária e PE)."""
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 from datetime import date
 
+from crm_sofim.models._conversoes import data_iso, para_bool, para_float, texto_limpo
 
-def para_float(valor: object, padrao: float = 0.0) -> float:
-    """Converte número nativo ou texto monetário/percentual (BR ou US) em float."""
-    if isinstance(valor, bool) or valor is None:
-        return padrao
-    if isinstance(valor, (int, float)):
-        return float(valor)
-
-    texto = (
-        str(valor)
-        .strip()
-        .replace("R$", "")
-        .replace("%", "")
-        .replace(" ", "")
-        .replace("\u00a0", "")
-    )
-    if not texto:
-        return padrao
-
-    if "," in texto and "." in texto:
-        if texto.rfind(",") > texto.rfind("."):
-            texto = texto.replace(".", "").replace(",", ".")
-        else:
-            texto = texto.replace(",", "")
-    elif "," in texto:
-        texto = (
-            texto.replace(",", ".")
-            if texto.count(",") == 1
-            else texto.replace(",", "")
-        )
-    elif texto.count(".") > 1:
-        texto = texto.replace(".", "")
-
-    try:
-        return float(texto)
-    except ValueError:
-        return padrao
-
-
-def para_bool(valor: object, padrao: bool = True) -> bool:
-    """Converte representações de planilha em booleano."""
-    if isinstance(valor, bool):
-        return valor
-    if valor is None:
-        return padrao
-    texto = str(valor).strip().lower()
-    if not texto:
-        return padrao
-    return texto not in ("false", "0", "não", "nao", "n", "no")
+__all__ = ["ConfigPrecificacao", "para_bool", "para_float"]
 
 
 @dataclass
@@ -73,7 +27,7 @@ class ConfigPrecificacao:
     atualizado_em: str = ""
 
     def __post_init__(self) -> None:
-        self.id = str(self.id or "CFG-001").strip()
+        self.id = texto_limpo(self.id) or "CFG-001"
         self.faturamento_medio_mensal = para_float(self.faturamento_medio_mensal)
         self.mod_mensal = para_float(self.mod_mensal)
         self.cif_mensal = para_float(self.cif_mensal)
@@ -83,7 +37,7 @@ class ConfigPrecificacao:
         self.tributos_percentual = para_float(self.tributos_percentual)
         self.comissao_percentual = para_float(self.comissao_percentual)
         self.lucro_desejado_percentual = para_float(self.lucro_desejado_percentual)
-        self.atualizado_em = str(self.atualizado_em or date.today().isoformat()).strip()
+        self.atualizado_em = data_iso(self.atualizado_em) or date.today().isoformat()
         self.validar()
 
     def validar(self) -> None:
@@ -99,6 +53,8 @@ class ConfigPrecificacao:
             ("Lucro desejado (%)", self.lucro_desejado_percentual),
         )
         for rotulo, valor in campos_nao_negativos:
+            if not math.isfinite(valor):
+                raise ValueError(f"{rotulo} deve ser um número válido.")
             if valor < 0:
                 raise ValueError(f"{rotulo} não pode ser negativo.")
 
@@ -156,21 +112,24 @@ class ConfigPrecificacao:
 
     def calcular_preco_alvo(self, custo_unitario: float) -> float:
         """Aplica o mark-up divisor do Sebrae sobre o custo unitário (CSP)."""
-        if custo_unitario <= 0 or self.markup_divisor <= 0:
+        custo = para_float(custo_unitario)
+        if custo <= 0 or self.markup_divisor <= 0:
             return 0.0
-        return round(custo_unitario * self.markup_divisor, 2)
+        return round(custo * self.markup_divisor, 2)
 
     def dre_unitaria(self, preco_venda: float, custo_unitario: float) -> dict[str, float]:
         """Monta a DRE gerencial unitária (prova real do preço)."""
-        tributos = preco_venda * (self.tributos_percentual / 100.0)
-        comissoes = preco_venda * (self.comissao_percentual / 100.0)
-        despesas = preco_venda * (self.percentual_despesas / 100.0)
-        margem_contribuicao = preco_venda - custo_unitario - tributos - comissoes
+        preco = para_float(preco_venda)
+        custo = para_float(custo_unitario)
+        tributos = preco * (self.tributos_percentual / 100.0)
+        comissoes = preco * (self.comissao_percentual / 100.0)
+        despesas = preco * (self.percentual_despesas / 100.0)
+        margem_contribuicao = preco - custo - tributos - comissoes
         lucro = margem_contribuicao - despesas
-        margem_lucro_pct = (lucro / preco_venda * 100.0) if preco_venda > 0 else 0.0
+        margem_lucro_pct = (lucro / preco * 100.0) if preco > 0 else 0.0
         return {
-            "preco_venda": round(preco_venda, 2),
-            "custo_unitario": round(custo_unitario, 2),
+            "preco_venda": round(preco, 2),
+            "custo_unitario": round(custo, 2),
             "tributos": round(tributos, 2),
             "comissoes": round(comissoes, 2),
             "despesas": round(despesas, 2),
@@ -184,19 +143,35 @@ class ConfigPrecificacao:
         ticket_medio: float,
         custo_variavel_unitario: float = 0.0,
         incluir_mod_cif_nos_fixos: bool = True,
+        depreciacao_despesas: float | None = None,
     ) -> dict[str, float | int | bool]:
         """Calcula Ponto de Equilíbrio Contábil e Financeiro (Sebrae, seção 2)."""
+        ticket = para_float(ticket_medio)
+        custo_var = para_float(custo_variavel_unitario)
         gastos_fixos = self.despesas_fixas_mensais + (
             self.mod_mensal + self.cif_mensal if incluir_mod_cif_nos_fixos else 0.0
         )
-        pct_variavel = (self.tributos_percentual + self.comissao_percentual) / 100.0
-        mcu = ticket_medio - (custo_variavel_unitario + ticket_medio * pct_variavel)
 
-        if ticket_medio <= 0 or mcu <= 0:
+        if incluir_mod_cif_nos_fixos:
+            depreciacao_escopo = self.depreciacao_mensal
+        elif depreciacao_despesas is not None:
+            depreciacao_escopo = min(
+                max(0.0, para_float(depreciacao_despesas)),
+                self.despesas_fixas_mensais,
+            )
+        else:
+            # Sem a divisão exata entre CIF e despesas, desconta só a parcela garantida nas despesas.
+            depreciacao_escopo = max(0.0, self.depreciacao_mensal - self.cif_mensal)
+
+        gf_financeiro = max(0.0, gastos_fixos - depreciacao_escopo)
+        pct_variavel = (self.tributos_percentual + self.comissao_percentual) / 100.0
+        mcu = ticket - (custo_var + ticket * pct_variavel)
+
+        if ticket <= 0 or mcu <= 0:
             return {
                 "viavel": False,
                 "gastos_fixos_contabil": round(gastos_fixos, 2),
-                "gastos_fixos_financeiro": round(max(0.0, gastos_fixos - self.depreciacao_mensal), 2),
+                "gastos_fixos_financeiro": round(gf_financeiro, 2),
                 "mcu": round(mcu, 2),
                 "pe_contabil": 0,
                 "pe_contabil_exato": 0.0,
@@ -206,7 +181,6 @@ class ConfigPrecificacao:
                 "fat_pe_financeiro": 0.0,
             }
 
-        gf_financeiro = max(0.0, gastos_fixos - self.depreciacao_mensal)
         pe_cont_exato = gastos_fixos / mcu
         pe_fin_exato = gf_financeiro / mcu
         return {
@@ -218,8 +192,8 @@ class ConfigPrecificacao:
             "pe_contabil_exato": round(pe_cont_exato, 2),
             "pe_financeiro": math.ceil(pe_fin_exato),
             "pe_financeiro_exato": round(pe_fin_exato, 2),
-            "fat_pe_contabil": round(pe_cont_exato * ticket_medio, 2),
-            "fat_pe_financeiro": round(pe_fin_exato * ticket_medio, 2),
+            "fat_pe_contabil": round(pe_cont_exato * ticket, 2),
+            "fat_pe_financeiro": round(pe_fin_exato * ticket, 2),
         }
 
     def to_dict(self) -> dict[str, object]:
@@ -239,16 +213,22 @@ class ConfigPrecificacao:
 
     @classmethod
     def from_dict(cls, dados: dict) -> "ConfigPrecificacao":
+        horas_brutas = dados.get("horas_produtivas_mes")
+        horas = (
+            100.0
+            if horas_brutas is None or texto_limpo(horas_brutas) == ""
+            else para_float(horas_brutas)
+        )
         return cls(
-            id=str(dados.get("id") or "CFG-001"),
+            id=texto_limpo(dados.get("id")) or "CFG-001",
             faturamento_medio_mensal=para_float(dados.get("faturamento_medio_mensal")),
             mod_mensal=para_float(dados.get("mod_mensal")),
             cif_mensal=para_float(dados.get("cif_mensal")),
-            horas_produtivas_mes=para_float(dados.get("horas_produtivas_mes"), padrao=100.0),
+            horas_produtivas_mes=horas,
             despesas_fixas_mensais=para_float(dados.get("despesas_fixas_mensais")),
             depreciacao_mensal=para_float(dados.get("depreciacao_mensal")),
             tributos_percentual=para_float(dados.get("tributos_percentual")),
             comissao_percentual=para_float(dados.get("comissao_percentual")),
             lucro_desejado_percentual=para_float(dados.get("lucro_desejado_percentual")),
-            atualizado_em=str(dados.get("atualizado_em") or "").strip(),
+            atualizado_em=texto_limpo(dados.get("atualizado_em")),
         )

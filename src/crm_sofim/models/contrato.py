@@ -1,101 +1,75 @@
-'''Modelo para contratos de prestação de serviços'''
-from dataclasses import dataclass
+"""Modelo de domínio de Contrato / Fechamento do CRM SofiM."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
 from datetime import date
 
-from crm_sofim.utils.serializers import data_para_iso, para_bool, para_data
-from crm_sofim.utils.validators import validar_status, validar_valor_positivo
-
-STATUS_CONTRATO = {"ativo", "encerrado", "cancelado"}
-TIPOS_CONTRATO = {"pontual", "plano"}
+from crm_sofim.models._conversoes import data_iso, para_bool, para_float, texto_limpo
 
 
 @dataclass
-class Contrato:  # pylint: disable=too-many-instance-attributes
-    '''Classe que cria o contrato'''
+class Contrato:
+    """Representa um pacote de fechamento (contrato + NF + pasta no Drive)."""
 
     id: str
+    orcamento_id: str
     cliente_id: str
-    tipo: str
-    valor_total: float
-    local_servico: str
-    data_inicio: date
-    data_fim: date
-    desconto: float = 0.0
-    limite_revisoes: int = 3
-    renovacao_automatica: bool = False
-    status: str = "ativo"
+    data_contrato: str = ""
+    valor_total: float = 0.0
+    nome_contrato: str = ""
+    nome_nota_fiscal: str = ""
+    pasta_drive_url: str = ""
+    ativo: bool = True
 
     def __post_init__(self) -> None:
-        """Valida as regras de negócio do contrato após a criação."""
-        if not self.cliente_id.strip():
-            raise ValueError("O ID do cliente é obrigatório.")
+        self.id = texto_limpo(self.id)
+        self.orcamento_id = texto_limpo(self.orcamento_id)
+        self.cliente_id = texto_limpo(self.cliente_id)
+        self.data_contrato = data_iso(self.data_contrato) or date.today().isoformat()
+        self.valor_total = para_float(self.valor_total)
+        self.nome_contrato = texto_limpo(self.nome_contrato)
+        self.nome_nota_fiscal = texto_limpo(self.nome_nota_fiscal)
+        self.pasta_drive_url = texto_limpo(self.pasta_drive_url)
+        self.ativo = para_bool(self.ativo, padrao=True)
+        self.validar()
 
-        if not validar_status(self.tipo, TIPOS_CONTRATO):
-            raise ValueError(f"Tipo inválido. Escolha entre: {', '.join(TIPOS_CONTRATO)}.")
+    def validar(self) -> None:
+        if not self.id:
+            raise ValueError("O código do contrato é obrigatório.")
+        if not self.orcamento_id:
+            raise ValueError("O código do orçamento de referência é obrigatório.")
+        if not self.cliente_id:
+            raise ValueError("O código do cliente é obrigatório.")
+        if self.valor_total < 0:
+            raise ValueError("O valor total do contrato não pode ser negativo.")
 
-        if not validar_valor_positivo(self.valor_total):
-            raise ValueError("O valor total deve ser maior que zero.")
+    def desativado(self) -> "Contrato":
+        """Retorna cópia marcada como inativa (exclusão lógica)."""
+        return replace(self, ativo=False)
 
-        if self.desconto < 0 or self.desconto >= self.valor_total:
-            raise ValueError("O desconto deve ser zero ou maior, e menor que o valor total.")
-
-        if self.limite_revisoes < 0:
-            raise ValueError("O limite de revisões não pode ser negativo.")
-
-        if self.data_fim < self.data_inicio:
-            raise ValueError("A data de término não pode ser anterior à de início.")
-
-        if not validar_status(self.status, STATUS_CONTRATO):
-            raise ValueError(f"Status inválido. Escolha entre: {', '.join(STATUS_CONTRATO)}.")
-
-        self.tipo = self.tipo.strip().lower()
-        self.status = self.status.strip().lower()
-        self.local_servico = self.local_servico.strip()
-
-    @property
-    def valor_final(self) -> float:
-        """Valor a ser cobrado, já com o desconto aplicado."""
-        return self.valor_total - self.desconto
-
-    @property
-    def dias_para_vencer(self) -> int:
-        """Dias que faltam para o fim do contrato (negativo se já venceu)."""
-        return (self.data_fim - date.today()).days
-
-    @property
-    def esta_vencendo(self) -> bool:
-        """True se o contrato estiver ativo e vencer nos próximos 30 dias."""
-        return self.status == "ativo" and 0 <= self.dias_para_vencer <= 30
-
-    def to_dict(self) -> dict:
-        """Converte o contrato para um dicionário pronto para o Google Sheets."""
+    def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
+            "orcamento_id": self.orcamento_id,
             "cliente_id": self.cliente_id,
-            "tipo": self.tipo,
-            "valor_total": self.valor_total,
-            "desconto": self.desconto,
-            "local_servico": self.local_servico,
-            "limite_revisoes": self.limite_revisoes,
-            "data_inicio": data_para_iso(self.data_inicio),
-            "data_fim": data_para_iso(self.data_fim),
-            "renovacao_automatica": self.renovacao_automatica,
-            "status": self.status,
+            "data_contrato": self.data_contrato,
+            "valor_total": round(self.valor_total, 2),
+            "nome_contrato": self.nome_contrato,
+            "nome_nota_fiscal": self.nome_nota_fiscal,
+            "pasta_drive_url": self.pasta_drive_url,
+            "ativo": self.ativo,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Contrato":
-        """Reconstrói um contrato a partir de uma linha da planilha."""
+    def from_dict(cls, dados: dict) -> "Contrato":
         return cls(
-            id=str(data["id"]),
-            cliente_id=str(data["cliente_id"]),
-            tipo=str(data["tipo"]),
-            valor_total=float(data["valor_total"]),
-            desconto=float(data["desconto"] or 0),
-            local_servico=str(data["local_servico"]),
-            limite_revisoes=int(data["limite_revisoes"]),
-            data_inicio=para_data(data["data_inicio"]),
-            data_fim=para_data(data["data_fim"]),
-            renovacao_automatica=para_bool(data["renovacao_automatica"]),
-            status=str(data["status"]),
+            id=dados.get("id", ""),
+            orcamento_id=dados.get("orcamento_id", ""),
+            cliente_id=dados.get("cliente_id", ""),
+            data_contrato=dados.get("data_contrato", ""),
+            valor_total=dados.get("valor_total", 0.0),
+            nome_contrato=dados.get("nome_contrato", ""),
+            nome_nota_fiscal=dados.get("nome_nota_fiscal", ""),
+            pasta_drive_url=dados.get("pasta_drive_url", ""),
+            ativo=dados.get("ativo", True),
         )

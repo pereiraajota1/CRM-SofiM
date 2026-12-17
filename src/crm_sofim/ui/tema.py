@@ -1,5 +1,7 @@
-'''Tema visual do CRM, baseado no design system da Apple'''
+"""Tema visual do CRM, baseado no design system da Apple."""
 import html
+from datetime import date
+
 import streamlit as st
 
 from crm_sofim.services.auth_service import encerrar_sessao
@@ -132,10 +134,121 @@ h1 {{ font-size: 40px; }}
 </style>
 """
 
+CSS_PAGINA = """
+<style>
+.block-container {
+    max-width: 100%;
+    padding: 4rem 3rem 2rem 3rem;
+}
+.cabecalho-pagina .sobretitulo {
+    font-size: 11px;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: #0066cc;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+.cabecalho-pagina h1 { margin: 0 0 4px 0; }
+.cabecalho-pagina p { color: #6e6e73; margin: 0 0 16px 0; font-size: 15px; }
+
+.cabecalho-tabela {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    font-size: 12px;
+    color: #6e6e73;
+    font-weight: 500;
+    padding: 12px 16px;
+    background: #f5f5f7;
+    border-radius: 11px;
+    margin-top: 8px;
+}
+.celula { padding: 10px 0; font-size: 15px; color: #1d1d1f; }
+.celula-forte { padding: 10px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; }
+.celula-nome {
+    padding: 6px 0 6px 16px;
+    font-size: 15px;
+    color: #1d1d1f;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.celula-sub { font-size: 12px; color: #6e6e73; font-weight: 400; }
+.vazio { color: #6e6e73; padding: 20px 16px; font-size: 14px; }
+
+[class*="st-key-atualizar_lista"] button {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 4px 6px !important;
+    min-height: 0 !important;
+    color: #6e6e73 !important;
+    border-radius: 8px !important;
+}
+[class*="st-key-atualizar_lista"] button:hover {
+    background: rgba(0, 0, 0, 0.06) !important;
+    color: #1d1d1f !important;
+}
+</style>
+"""
+
 
 def aplicar_tema() -> None:
     """Injeta o CSS do tema na página atual."""
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+def aplicar_css_pagina() -> None:
+    """Injeta o CSS base compartilhado pelas páginas de listagem."""
+    st.markdown(CSS_PAGINA, unsafe_allow_html=True)
+
+
+def texto_seguro(valor: object) -> str:
+    """Escapa texto para HTML seguro e exibe travessão quando vazio."""
+    texto = str(valor).strip() if valor is not None else ""
+    return html.escape(texto) if texto else "—"
+
+
+def formatar_moeda(valor: float) -> str:
+    """Formata float no padrão monetário brasileiro."""
+    texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {texto}"
+
+
+def formatar_data(valor: object) -> str:
+    """Converte data ISO (AAAA-MM-DD) ou objeto date para DD/MM/AAAA."""
+    if isinstance(valor, date):
+        return valor.strftime("%d/%m/%Y")
+    texto = str(valor).strip() if valor is not None else ""
+    if not texto:
+        return "—"
+    try:
+        return date.fromisoformat(texto[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return html.escape(texto)
+
+
+def desenhar_cabecalho_pagina(sobretitulo: str, titulo: str, subtitulo: str) -> None:
+    """Renderiza o bloco padrão de título das páginas do CRM."""
+    st.markdown(
+        f"<div class='cabecalho-pagina'>"
+        f"<div class='sobretitulo'>{html.escape(sobretitulo)}</div>"
+        f"<h1>{html.escape(titulo)}</h1>"
+        f"<p>{html.escape(subtitulo)}</p>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def desenhar_cabecalho_tabela(colunas: list[float], rotulos: list[str]) -> None:
+    """Renderiza o cabeçalho das tabelas com as mesmas proporções de st.columns."""
+    colunas_html = "".join(
+        f"<div style='flex:{peso};'>{html.escape(rotulo)}</div>"
+        for peso, rotulo in zip(colunas, rotulos)
+    )
+    st.markdown(
+        f"<div class='cabecalho-tabela'>{colunas_html}</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def desenhar_rodape_sidebar() -> None:

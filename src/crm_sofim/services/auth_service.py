@@ -1,14 +1,16 @@
 """Serviço de autenticação: hash de senha, login, governança e proteção de páginas."""
+from __future__ import annotations
+
 import hashlib
 import hmac
-import re
 import secrets
 from datetime import date
 
 import streamlit as st
 
 from crm_sofim.models.usuario import Usuario
-from crm_sofim.services.sheets_service import SheetsService
+from crm_sofim.services.repositorio import RepositorioBase
+from crm_sofim.utils.validators import validar_email
 
 OPCOES_PERFIL = {
     "gestao": "Gestão",
@@ -57,14 +59,14 @@ CSS_LOGIN = """
 """
 
 
-def email_valido(email: str) -> bool:
-    """Validação básica de formato de e-mail."""
-    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email.strip().lower()))
+def email_valido(email: object) -> bool:
+    """Validação básica de formato de e-mail (delega para utils.validators)."""
+    return validar_email(email)
 
 
 def gerar_hash_senha(senha: str) -> str:
     """Cria um hash seguro com salt aleatório (formato: salt$hash)."""
-    if len(senha) < MIN_TAMANHO_SENHA:
+    if not isinstance(senha, str) or len(senha) < MIN_TAMANHO_SENHA:
         raise ValueError(
             f"A senha deve ter pelo menos {MIN_TAMANHO_SENHA} caracteres."
         )
@@ -76,10 +78,16 @@ def gerar_hash_senha(senha: str) -> str:
 
 
 def verificar_senha(senha_digitada: str, senha_armazenada: str) -> bool:
-    """Compara a senha digitada com o hash salvo na planilha."""
+    """Compara a senha digitada com o hash salvo no banco."""
+    if not isinstance(senha_digitada, str) or not isinstance(senha_armazenada, str):
+        return False
     if "$" not in senha_armazenada:
         return False
     salt, hash_salvo = senha_armazenada.split("$", 1)
+    salt = salt.strip()
+    hash_salvo = hash_salvo.strip().lower()
+    if not salt or not hash_salvo:
+        return False
     chave = hashlib.pbkdf2_hmac(
         "sha256", senha_digitada.encode("utf-8"), salt.encode("utf-8"), 100_000
     )
@@ -123,11 +131,11 @@ def eh_admin() -> bool:
     return perfil == "gestao" or eh_super_admin()
 
 
-def _proximo_id_usuario(servico: SheetsService) -> str:
+def _proximo_id_usuario(servico: RepositorioBase) -> str:
     """Gera o próximo código de usuário, por exemplo USR-001."""
     numeros = []
     for registro in servico.listar("usuarios"):
-        partes = str(registro.get("id", "")).split("-")
+        partes = str(registro.get("id", "")).strip().split("-")
         if len(partes) == 2 and partes[1].isdigit():
             numeros.append(int(partes[1]))
     return f"USR-{max(numeros, default=0) + 1:03d}"
@@ -147,11 +155,12 @@ def atualizar_sessao_usuario(
     usuario_id: str, nome: str, email: str, equipe: str, perfil: str
 ) -> None:
     """Atualiza o session_state se a pessoa editada for a mesma que está logada."""
-    if str(st.session_state.get("usuario_id", "")) == str(usuario_id):
-        st.session_state["usuario_nome"] = nome
-        st.session_state["usuario_email"] = email
-        st.session_state["usuario_equipe"] = equipe
-        st.session_state["usuario_perfil"] = perfil
+    id_sessao = str(st.session_state.get("usuario_id", "")).strip()
+    if id_sessao and id_sessao == str(usuario_id).strip():
+        st.session_state["usuario_nome"] = str(nome).strip()
+        st.session_state["usuario_email"] = str(email).strip().lower()
+        st.session_state["usuario_equipe"] = str(equipe).strip()
+        st.session_state["usuario_perfil"] = str(perfil).strip().lower()
 
 
 def encerrar_sessao() -> None:
@@ -169,9 +178,9 @@ def encerrar_sessao() -> None:
     st.rerun()
 
 
-def autenticar(servico: SheetsService, email: str, senha: str) -> Usuario:
-    """Valida e-mail e senha na aba 'usuarios' e retorna o Usuario."""
-    email_limpo = email.strip().lower()
+def autenticar(servico: RepositorioBase, email: str, senha: str) -> Usuario:
+    """Valida e-mail e senha na tabela 'usuarios' e retorna o Usuario."""
+    email_limpo = str(email or "").strip().lower()
     if not email_limpo or not senha:
         raise ValueError("Preencha e-mail e senha.")
 
@@ -188,7 +197,7 @@ def autenticar(servico: SheetsService, email: str, senha: str) -> Usuario:
 
 
 def cadastrar_usuario(
-    servico: SheetsService,
+    servico: RepositorioBase,
     nome: str,
     email: str,
     senha: str,
@@ -197,16 +206,17 @@ def cadastrar_usuario(
     equipe: str = "Equipe SofiM",
     ativo: bool = True,
 ) -> Usuario:
-    """Valida, cria o hash da senha e salva o novo usuário na planilha."""
-    nome_limpo = nome.strip()
+    """Valida, cria o hash da senha e salva o novo usuário no banco."""
+    nome_limpo = str(nome or "").strip()
     if not nome_limpo:
         raise ValueError("Informe o nome completo.")
 
-    email_limpo = email.strip().lower()
+    email_limpo = str(email or "").strip().lower()
     if not email_valido(email_limpo):
         raise ValueError("Informe um e-mail válido.")
 
-    if perfil not in OPCOES_PERFIL:
+    perfil_limpo = str(perfil or "").strip().lower()
+    if perfil_limpo not in OPCOES_PERFIL:
         raise ValueError("Perfil de acesso inválido.")
 
     if senha != confirmar_senha:
@@ -216,7 +226,7 @@ def cadastrar_usuario(
         if str(linha.get("email", "")).strip().lower() == email_limpo:
             raise ValueError("Já existe uma conta cadastrada com este e-mail.")
 
-    equipe_limpa = equipe.strip() or "Equipe SofiM"
+    equipe_limpa = str(equipe or "").strip() or "Equipe SofiM"
 
     novo_usuario = Usuario(
         id=_proximo_id_usuario(servico),
@@ -224,7 +234,7 @@ def cadastrar_usuario(
         email=email_limpo,
         senha_hash=gerar_hash_senha(senha),
         equipe=equipe_limpa,
-        perfil=perfil,
+        perfil=perfil_limpo,
         ativo=ativo,
         data_cadastro=date.today(),
     )
@@ -232,7 +242,7 @@ def cadastrar_usuario(
     return novo_usuario
 
 
-def tela_login(servico: SheetsService) -> None:
+def tela_login(servico: RepositorioBase) -> None:
     """Desenha a tela de acesso restrito (sem auto-cadastro público)."""
     st.markdown(CSS_LOGIN, unsafe_allow_html=True)
     st.markdown(
@@ -273,39 +283,52 @@ def tela_login(servico: SheetsService) -> None:
     )
 
 
-def exigir_login(servico: SheetsService) -> None:
+def exigir_login(servico: RepositorioBase) -> None:
     """Bloqueia qualquer página até que o login seja feito."""
     if not st.session_state.get("logado"):
         tela_login(servico)
         st.stop()
 
 
-def exigir_admin(servico: SheetsService) -> None:
-    """Exige login e valida permissão administrativa diretamente na planilha."""
+def exigir_admin(servico: RepositorioBase) -> None:
+    """Exige login e valida permissão administrativa diretamente no banco."""
     exigir_login(servico)
 
     id_sessao = str(st.session_state.get("usuario_id", "")).strip()
-    email_sessao = str(st.session_state.get("usuario_email", "")).strip().lower()
+    usuario_atual: Usuario | None = None
 
     for linha in servico.listar("usuarios"):
-        if str(linha.get("id", "")).strip() == id_sessao:
-            usuario_atual = Usuario.from_dict(linha)
-            if not usuario_atual.ativo:
-                st.error("Sua conta foi desativada pela administração.")
-                if st.button("Voltar ao login", key="btn_sair_desativado"):
+        if id_sessao and str(linha.get("id", "")).strip() == id_sessao:
+            try:
+                usuario_atual = Usuario.from_dict(linha)
+            except ValueError:
+                st.error("Cadastro de usuário inválido. Entre em contato com o suporte.")
+                if st.button("Voltar ao login", key="btn_sair_invalido"):
                     encerrar_sessao()
                 st.stop()
-            atualizar_sessao_usuario(
-                usuario_atual.id,
-                usuario_atual.nome,
-                usuario_atual.email,
-                usuario_atual.equipe,
-                usuario_atual.perfil,
-            )
-            email_sessao = usuario_atual.email.strip().lower()
             break
 
-    if not (eh_admin() or eh_super_admin(email_sessao)):
+    if usuario_atual is None:
+        st.error("Sua conta não foi encontrada ou foi removida pela administração.")
+        if st.button("Voltar ao login", key="btn_sair_removido"):
+            encerrar_sessao()
+        st.stop()
+
+    if not usuario_atual.ativo:
+        st.error("Sua conta foi desativada pela administração.")
+        if st.button("Voltar ao login", key="btn_sair_desativado"):
+            encerrar_sessao()
+        st.stop()
+
+    atualizar_sessao_usuario(
+        usuario_atual.id,
+        usuario_atual.nome,
+        usuario_atual.email,
+        usuario_atual.equipe,
+        usuario_atual.perfil,
+    )
+
+    if not (eh_admin() or eh_super_admin(usuario_atual.email)):
         st.error(
             "Acesso restrito. Esta página é exclusiva para usuários autorizados "
             "(Gestão / Admin)."

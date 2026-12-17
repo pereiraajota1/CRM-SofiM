@@ -1,13 +1,16 @@
-"""Página inicial do CRM Sofim: banner, indicadores, gráficos e recentes."""
+"""Página inicial do CRM SofiM: banner, indicadores, gráficos e recentes."""
 import pandas as pd
 import streamlit as st
 
+from crm_sofim.models._conversoes import para_float
 from crm_sofim.services.auth_service import exigir_login
 from crm_sofim.services.sheets_service import SheetsService
-from crm_sofim.ui.tema import aplicar_tema
-
-st.set_page_config(page_title="Início | Sofim", page_icon="📋", layout="wide")
-aplicar_tema()
+from crm_sofim.ui.formatacao import (
+    formatar_moeda,
+    iniciais_do_nome,
+    texto_puro,
+    texto_seguro,
+)
 
 CSS_HOME = """
 <style>
@@ -79,17 +82,6 @@ def obter_servico() -> SheetsService:
     return SheetsService()
 
 
-def brl(valor: float) -> str:
-    """Formata um número como moeda brasileira, por exemplo R$ 6.100,00."""
-    texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"R$ {texto}"
-
-
-def iniciais_do_nome(nome: str) -> str:
-    """Devolve até duas iniciais em maiúsculo a partir do nome."""
-    return "".join(parte[0] for parte in nome.split()[:2]).upper()
-
-
 def orcamentos_demo() -> pd.DataFrame:
     """Orçamentos de exemplo (modo demonstração) até existirem na planilha."""
     return pd.DataFrame(
@@ -118,22 +110,24 @@ def receita_demo() -> pd.DataFrame:
 
 
 def cartao(rotulo: str, valor: str, nota: str) -> str:
-    """Monta o HTML de um cartão de indicador."""
+    """Monta o HTML seguro de um cartão de indicador."""
     return (
-        f'<div class="cartao"><div class="rotulo">{rotulo}</div>'
-        f'<div class="valor">{valor}</div><div class="nota">{nota}</div></div>'
+        f'<div class="cartao"><div class="rotulo">{texto_seguro(rotulo)}</div>'
+        f'<div class="valor">{texto_seguro(valor)}</div>'
+        f'<div class="nota">{texto_seguro(nota)}</div></div>'
     )
 
 
 def desenhar_topo(usuario: str, equipe: str) -> None:
     """Mostra o caminho da página e o bloco do usuário logado."""
+    iniciais = texto_seguro(iniciais_do_nome(usuario), vazio="?")
     st.markdown(
         f"""
 <div class="topo">
   <div>Workspace &nbsp;›&nbsp; <b style="color:#1d1d1f">Visão geral</b></div>
   <div class="usuario">
-    <div><b>{usuario}</b><span class="sub">{equipe}</span></div>
-    <div class="avatar">{iniciais_do_nome(usuario)}</div>
+    <div><b>{texto_seguro(usuario, vazio="Usuário")}</b><span class="sub">{texto_seguro(equipe)}</span></div>
+    <div class="avatar">{iniciais}</div>
   </div>
 </div>
 """,
@@ -147,7 +141,7 @@ def desenhar_banner(usuario: str) -> None:
         f"""
 <div class="banner">
   <span class="selo">Painel de gestão</span>
-  <h1>Olá, {usuario}<em>.</em></h1>
+  <h1>Olá, {texto_seguro(usuario, vazio="Usuário")}<em>.</em></h1>
   <p>Seu trabalho transforma. A gestão pode ser mais simples.</p>
 </div>
 """,
@@ -166,26 +160,23 @@ def desenhar_cartoes(
     aprovados = int((orcamentos["Status"] == "Aprovado").sum())
 
     receita_paga = sum(
-        float(p.get("valor") or 0)
+        para_float(p.get("valor"))
         for p in pagamentos
-        if str(p.get("status", "")).strip().lower() == "pago"
+        if texto_puro(p.get("status")).lower() == "pago"
     )
 
     notas_emitidas = sum(
         1 for p in pagamentos
-        if str(p.get("nf_emitida", "")).strip().lower()
-        in ("true", "1", "sim")
+        if texto_puro(p.get("nf_emitida")).lower() in ("true", "1", "sim")
     )
 
     notas_pendentes = sum(
         1 for p in pagamentos
-        if str(p.get("status", "")).strip().lower() == "pago"
-        and str(p.get("nf_emitida", "")).strip().lower()
-        not in ("true", "1", "sim")
+        if texto_puro(p.get("status")).lower() == "pago"
+        and texto_puro(p.get("nf_emitida")).lower() not in ("true", "1", "sim")
     )
 
     colunas = st.columns(4)
-
     colunas[0].markdown(
         cartao("Clientes cadastrados", str(total_clientes), "Na base de clientes"),
         unsafe_allow_html=True,
@@ -195,7 +186,7 @@ def desenhar_cartoes(
         unsafe_allow_html=True,
     )
     colunas[2].markdown(
-        cartao("Receita recebida", brl(receita_paga), "Pagamentos com status pago"),
+        cartao("Receita recebida", formatar_moeda(receita_paga), "Pagamentos com status pago"),
         unsafe_allow_html=True,
     )
     colunas[3].markdown(
@@ -224,10 +215,13 @@ def desenhar_graficos(receita: pd.DataFrame, orcamentos: pd.DataFrame) -> None:
 def desenhar_recentes(orcamentos: pd.DataFrame) -> None:
     """Mostra a tabela com os orçamentos mais recentes."""
     linhas = "".join(
-        f"<tr><td><b>{r['Orçamento']}</b><span class='cod'>{r['Código']}</span></td>"
-        f"<td>{r['Cliente']}</td><td>{r['Data']}</td><td><b>{brl(r['Valor'])}</b></td>"
-        f"<td><span class='selo-status {CLASSES_STATUS[r['Status']]}'>"
-        f"{r['Status']}</span></td></tr>"
+        f"<tr><td><b>{texto_seguro(r['Orçamento'])}</b>"
+        f"<span class='cod'>{texto_seguro(r['Código'])}</span></td>"
+        f"<td>{texto_seguro(r['Cliente'])}</td>"
+        f"<td>{texto_seguro(r['Data'])}</td>"
+        f"<td><b>{formatar_moeda(r['Valor'])}</b></td>"
+        f"<td><span class='selo-status {CLASSES_STATUS.get(texto_puro(r['Status']), 'st-rascunho')}'>"
+        f"{texto_seguro(r['Status'])}</span></td></tr>"
         for _, r in orcamentos.iterrows()
     )
     with st.container(border=True):
@@ -248,8 +242,8 @@ def main() -> None:
 
     st.markdown(CSS_HOME, unsafe_allow_html=True)
 
-    usuario = st.session_state["usuario_nome"]
-    equipe = st.session_state.get("usuario_equipe", "Equipe Sofim")
+    usuario = texto_puro(st.session_state.get("usuario_nome")) or "Usuário"
+    equipe = texto_puro(st.session_state.get("usuario_equipe")) or "Equipe SofiM"
 
     clientes = servico.listar("clientes")
     orcamentos = orcamentos_demo()
@@ -274,7 +268,7 @@ def main() -> None:
     st.write("")
     desenhar_graficos(receita, orcamentos)
     desenhar_recentes(orcamentos)
-    st.caption("Sofim · Gestão para quem transforma.")
+    st.caption("SofiM · Gestão para quem transforma.")
 
 
 main()

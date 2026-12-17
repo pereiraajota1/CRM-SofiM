@@ -1,82 +1,92 @@
 """Página de orçamentos do CRM SofiM: serviços, custos variáveis, margem final e PDF."""
-
-import html
 from datetime import date
 
 import streamlit as st
-from fpdf import FPDF
 
+from crm_sofim.models.cliente import Cliente
 from crm_sofim.models.item_custo import ItemCusto
 from crm_sofim.models.orcamento import Orcamento
+from crm_sofim.models.servico import Servico, UNIDADES_SERVICO
 from crm_sofim.services.auth_service import exigir_login
-from crm_sofim.services.sheets_service import SheetsService
-from crm_sofim.ui.tema import aplicar_tema
+from crm_sofim.services.pdf_service import (
+    calcular_totais_orcamento,
+    gerar_pdf_orcamento,
+    itens_do_orcamento,
+)
+from crm_sofim.services.sheets_service import SheetsService, limpar_cache
+from crm_sofim.ui.tema import (
+    aplicar_css_pagina,
+    aplicar_tema,
+    desenhar_cabecalho_pagina,
+    desenhar_cabecalho_tabela,
+    formatar_data,
+    formatar_moeda,
+    texto_seguro,
+)
+
+# ==============================================================================
+# Configuração inicial, constantes e CSS específico da página
+# ==============================================================================
 
 aplicar_tema()
 
+COLUNAS_ORCAMENTOS = [1.3, 1.0, 0.8, 0.8, 0.8, 0.9]
+ROTULOS_ORCAMENTOS = ["Orçamento", "Cliente", "Data", "Valor", "Status", ""]
+
 CSS_ORCAMENTOS = """
 <style>
-.block-container { max-width: 100%; padding: 4rem 3rem 2rem 3rem; }
-.cabecalho-pagina .sobretitulo {
-    font-size: 11px; letter-spacing: 0.8px; text-transform: uppercase;
-    color: #0066cc; font-weight: 600; margin-bottom: 4px;
-}
-.cabecalho-pagina h1 { margin: 0 0 4px 0; }
-.cabecalho-pagina p { color: #6e6e73; margin: 0 0 16px 0; font-size: 15px; }
-.cabecalho-tabela {
-    display: flex; font-size: 12px; color: #6e6e73; font-weight: 500;
-    padding: 12px 16px; background: #f5f5f7; border-radius: 11px;
-    margin-top: 8px;
-}
-.cabecalho-tabela div { flex: 1; }
-.cabecalho-tabela div:last-child { flex: 0 0 110px; }
-.celula { padding: 10px 0; font-size: 15px; color: #1d1d1f; }
-.celula-forte { padding: 10px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; }
-.celula-nome { padding: 6px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; line-height: 1.2; }
-.celula-codigo { font-size: 12px; color: #6e6e73; font-weight: 400; }
 .etiqueta {
-    display: inline-block; padding: 3px 10px; border-radius: 9999px;
-    font-size: 12px; font-weight: 500;
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 9999px;
+    font-size: 12px;
+    font-weight: 500;
 }
 .etiqueta-rascunho { background: #f0f0f3; color: #6e6e73; }
 .etiqueta-enviado { background: #fff4d6; color: #8a6100; }
 .etiqueta-aprovado { background: #e3f4e6; color: #1f7a3a; }
 .etiqueta-recusado { background: #fde8e8; color: #b42318; }
-.vazio { color: #6e6e73; padding: 24px 16px; }
+
 .resumo-financeiro {
-    background: #f5f5f7; border-radius: 14px; padding: 16px 20px;
-    font-size: 14px; color: #6e6e73; margin: 12px 0 16px 0;
+    background: #f5f5f7;
+    border-radius: 14px;
+    padding: 16px 20px;
+    font-size: 14px;
+    color: #6e6e73;
+    margin: 12px 0 16px 0;
 }
 .resumo-financeiro .linha-resumo {
-    display: flex; justify-content: space-between; margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 6px;
 }
 .resumo-financeiro .linha-total {
-    display: flex; justify-content: space-between; align-items: center;
-    border-top: 1px solid #e0e0e0; padding-top: 10px; margin-top: 8px;
-    font-size: 16px; color: #1d1d1f;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #e0e0e0;
+    padding-top: 10px;
+    margin-top: 8px;
+    font-size: 16px;
+    color: #1d1d1f;
 }
 .resumo-financeiro .linha-total strong { font-size: 22px; color: #0066cc; }
-[class*="st-key-baixar_"] button, [class*="st-key-editar_"] button,
-[class*="st-key-excluir_"] button, [class*="st-key-tirar_"] button {
-    background: transparent; border: none; padding: 4px 8px;
-    min-height: 0; border-radius: 8px;
+
+[class*="st-key-baixar_"] button,
+[class*="st-key-editar_"] button,
+[class*="st-key-excluir_"] button,
+[class*="st-key-tirar_"] button {
+    background: transparent;
+    border: none;
+    padding: 4px 8px;
+    min-height: 0;
+    border-radius: 8px;
 }
-[class*="st-key-baixar_"] button:hover, [class*="st-key-editar_"] button:hover,
-[class*="st-key-excluir_"] button:hover, [class*="st-key-tirar_"] button:hover {
+[class*="st-key-baixar_"] button:hover,
+[class*="st-key-editar_"] button:hover,
+[class*="st-key-excluir_"] button:hover,
+[class*="st-key-tirar_"] button:hover {
     background: #e8f1fb;
-}
-[class*="st-key-atualizar_lista"] button {
-    background: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    padding: 4px 6px !important;
-    min-height: 0 !important;
-    color: #6e6e73 !important;
-    border-radius: 8px !important;
-}
-[class*="st-key-atualizar_lista"] button:hover {
-    background: rgba(0, 0, 0, 0.06) !important;
-    color: #1d1d1f !important;
 }
 </style>
 """
@@ -96,8 +106,11 @@ CATEGORIAS_VARIAVEIS = [
     "Terceiros / Freela",
     "Materiais",
 ]
-UNIDADES = ["serviço", "hora", "dia", "unidade", "km"]
 
+
+# ==============================================================================
+# Dados e utilitários (via models e repositório)
+# ==============================================================================
 
 @st.cache_resource
 def obter_servico() -> SheetsService:
@@ -105,9 +118,30 @@ def obter_servico() -> SheetsService:
     return SheetsService()
 
 
+def carregar_clientes(servico: SheetsService) -> list[Cliente]:
+    """Lê todos os registros da tabela 'clientes' como objetos Cliente."""
+    return [Cliente.from_dict(r) for r in servico.listar("clientes")]
+
+
+def carregar_orcamentos(servico: SheetsService) -> list[Orcamento]:
+    """Lê todos os registros da tabela 'orcamentos' como objetos Orcamento."""
+    return [Orcamento.from_dict(r) for r in servico.listar("orcamentos")]
+
+
+def carregar_itens(servico: SheetsService) -> list[ItemCusto]:
+    """Lê todos os registros da tabela 'itens_custo' como objetos ItemCusto."""
+    return [ItemCusto.from_dict(r) for r in servico.listar("itens_custo")]
+
+
+def carregar_servicos(servico: SheetsService) -> list[Servico]:
+    """Lê todos os registros da tabela 'servicos' como objetos Servico."""
+    return [Servico.from_dict(r) for r in servico.listar("servicos")]
+
+
 def proximos_codigos(
     servico: SheetsService, aba: str, prefixo: str, quantidade: int = 1
 ) -> list[str]:
+    """Gera sequência de códigos no padrão PREFIXO-001."""
     numeros = []
     for registro in servico.listar(aba):
         partes = str(registro.get("id", "")).split("-")
@@ -117,105 +151,63 @@ def proximos_codigos(
     return [f"{prefixo}-{n:03d}" for n in range(inicio, inicio + quantidade)]
 
 
-def texto_seguro(valor: object) -> str:
-    texto = str(valor).strip() if valor is not None else ""
-    return html.escape(texto) if texto else "—"
+def nome_do_cliente(
+    mapa_clientes: dict[str, Cliente], cliente_id: str
+) -> str:
+    """Retorna o nome fantasia do cliente ou o próprio ID como fallback."""
+    cliente = mapa_clientes.get(cliente_id)
+    if cliente and cliente.nome_empresa:
+        return cliente.nome_empresa
+    return cliente_id
 
 
-def texto_puro(valor: object) -> str:
-    return "" if valor is None else str(valor).strip()
+def opcoes_de_clientes(clientes: list[Cliente]) -> dict[str, str]:
+    """Retorna mapa {id: nome_empresa} apenas de clientes ativos."""
+    return {
+        c.id: (c.nome_empresa or c.id)
+        for c in clientes
+        if c.ativo
+    }
 
 
-def para_numero(valor: object) -> float:
-    texto = str(valor).strip().replace("R$", "").replace(" ", "")
-    if not texto:
-        return 0.0
-    if "," in texto:
-        texto = texto.replace(".", "").replace(",", ".")
-    try:
-        return float(texto)
-    except ValueError:
-        return 0.0
-
-
-def formatar_moeda(valor: float) -> str:
-    texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"R$ {texto}"
-
-
-def formatar_data(valor: object) -> str:
-    texto = str(valor).strip() if valor is not None else ""
-    if not texto:
-        return "—"
-    try:
-        return date.fromisoformat(texto[:10]).strftime("%d/%m/%Y")
-    except ValueError:
-        return html.escape(texto)
-
-
-def esta_ativo(registro: dict) -> bool:
-    return str(registro.get("ativo", True)).strip().lower() not in (
-        "false",
-        "0",
-        "não",
-        "nao",
-    )
-
-
-def itens_do_orcamento(orcamento: dict, itens: list) -> list:
-    id_orcamento = str(orcamento.get("id"))
-    return [i for i in itens if str(i.get("orcamento_id")) == id_orcamento]
-
-
-def calcular_totais_orcamento(orcamento: dict, itens: list) -> tuple[float, float, float]:
-    """Devolve (custo_fixo_servicos, custo_variavel, valor_final_com_margem)."""
-    itens_orc = itens_do_orcamento(orcamento, itens)
-    custo_servicos = sum(
-        para_numero(i.get("quantidade")) * para_numero(i.get("valor_unitario"))
-        for i in itens_orc
-        if str(i.get("tipo_item", "servico")).strip().lower() != "custo_variavel"
-    )
-    custo_variaveis = sum(
-        para_numero(i.get("quantidade")) * para_numero(i.get("valor_unitario"))
-        for i in itens_orc
-        if str(i.get("tipo_item", "")).strip().lower() == "custo_variavel"
-    )
-    custo_total = custo_servicos + custo_variaveis
-    margem = para_numero(orcamento.get("margem_percentual"))
-    total_final = custo_total * (1 + margem / 100)
-    return custo_servicos, custo_variaveis, total_final
-
-
-def calcular_valor(orcamento: dict, itens: list) -> float:
+def calcular_valor(orcamento: Orcamento, itens: list[ItemCusto]) -> float:
+    """Retorna apenas o valor final com margem para exibição na lista."""
     return calcular_totais_orcamento(orcamento, itens)[2]
 
 
-def etiqueta_status(status: object) -> str:
-    texto = str(status).strip() if status is not None else ""
+def etiqueta_status(status: str) -> str:
+    """Renderiza badge colorido conforme o status do orçamento."""
+    texto = status.strip()
     classe = STATUS_CLASSE.get(texto.lower(), "etiqueta-rascunho")
     return f"<span class='etiqueta {classe}'>{texto_seguro(texto.capitalize())}</span>"
 
 
-def filtrar(orcamentos: list, busca: str, nomes: dict) -> list:
+def filtrar(
+    orcamentos: list[Orcamento], busca: str, mapa_clientes: dict[str, Cliente]
+) -> list[Orcamento]:
+    """Filtra orçamentos por descrição, código ou nome do cliente."""
     termo = busca.strip().lower()
     if not termo:
         return orcamentos
     return [
         o
         for o in orcamentos
-        if termo in str(o.get("descricao", "")).lower()
-        or termo in str(o.get("id", "")).lower()
-        or termo in nomes.get(str(o.get("cliente_id")), "").lower()
+        if termo in o.descricao.lower()
+        or termo in o.id.lower()
+        or termo in nome_do_cliente(mapa_clientes, o.cliente_id).lower()
     ]
 
 
 def limpar_chaves(prefixo: str) -> None:
+    """Remove do session_state todas as chaves com o prefixo informado."""
     for chave in list(st.session_state.keys()):
         if chave.startswith(prefixo):
             del st.session_state[chave]
 
 
-def resumo_lista_itens(itens: list, margem: float) -> tuple[float, float, float, float]:
+def resumo_lista_itens(
+    itens: list[dict], margem: float
+) -> tuple[float, float, float, float]:
     """Devolve (custo_fixo, custo_variavel, custo_total, valor_final)."""
     custo_fixo = sum(
         i["quantidade"] * i["valor_unitario"]
@@ -232,7 +224,14 @@ def resumo_lista_itens(itens: list, margem: float) -> tuple[float, float, float,
     return custo_fixo, custo_var, custo_total, valor_final
 
 
-def adicionar_servico_catalogo(prefixo: str, mapa_servicos: dict) -> None:
+# ==============================================================================
+# Callbacks e blocos de itens do formulário
+# ==============================================================================
+
+def adicionar_servico_catalogo(
+    prefixo: str, mapa_servicos: dict[str, Servico]
+) -> None:
+    """Adiciona um serviço ativo do catálogo à lista em edição."""
     srv_id = st.session_state.get(f"{prefixo}_srv_sel")
     qtd = st.session_state.get(f"{prefixo}_srv_qtd", 1.0)
     if not srv_id or srv_id not in mapa_servicos:
@@ -244,11 +243,11 @@ def adicionar_servico_catalogo(prefixo: str, mapa_servicos: dict) -> None:
     srv = mapa_servicos[srv_id]
     st.session_state[f"{prefixo}_itens"].append(
         {
-            "descricao": texto_puro(srv.get("nome")),
+            "descricao": srv.nome,
             "categoria": "serviço",
             "quantidade": qtd,
-            "unidade": texto_puro(srv.get("unidade")) or "serviço",
-            "valor_unitario": para_numero(srv.get("custo_base")),
+            "unidade": srv.unidade or "serviço",
+            "valor_unitario": srv.custo_base,
             "tipo_item": "servico",
         }
     )
@@ -257,6 +256,7 @@ def adicionar_servico_catalogo(prefixo: str, mapa_servicos: dict) -> None:
 
 
 def adicionar_custo_variavel(prefixo: str) -> None:
+    """Adiciona uma linha de custo variável interno à lista em edição."""
     descricao = st.session_state.get(f"{prefixo}_var_desc", "").strip()
     quantidade = st.session_state.get(f"{prefixo}_var_qtd", 1.0)
     valor = st.session_state.get(f"{prefixo}_var_val", 0.0)
@@ -283,122 +283,18 @@ def adicionar_custo_variavel(prefixo: str) -> None:
 
 
 def tirar_item(prefixo: str, posicao: int) -> None:
-    st.session_state[f"{prefixo}_itens"].pop(posicao)
+    """Remove o item na posição indicada da lista em edição."""
+    itens = st.session_state.get(f"{prefixo}_itens", [])
+    if 0 <= posicao < len(itens):
+        itens.pop(posicao)
 
 
-def texto_pdf(valor: object) -> str:
-    texto = str(valor).strip() if valor is not None else ""
-    return texto.encode("latin-1", "replace").decode("latin-1")
-
-
-def gerar_pdf(orcamento: dict, itens: list, nome_cliente: str) -> bytes:
-    """Gera o PDF limpo do cliente: dilui custos variáveis nos serviços e exibe política de revisões."""
-    itens_orc = itens_do_orcamento(orcamento, itens)
-    servicos_orc = [
-        i for i in itens_orc
-        if str(i.get("tipo_item", "servico")).strip().lower() != "custo_variavel"
-    ]
-    custo_servicos, custo_variaveis, total_final = calcular_totais_orcamento(orcamento, itens)
-
-    # Fator que dilui custos variáveis + margem proporcionalmente sobre os serviços
-    fator_diluicao = (total_final / custo_servicos) if custo_servicos > 0 else 1.0
-
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_page()
-
-    pdf.set_font("Helvetica", "B", 22)
-    pdf.set_text_color(11, 37, 69)
-    pdf.cell(0, 10, "SofiM", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 10)
-    pdf.set_text_color(110, 110, 115)
-    pdf.cell(
-        0, 6, texto_pdf("Gestão para quem transforma."), new_x="LMARGIN", new_y="NEXT"
-    )
-    pdf.ln(6)
-
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.set_text_color(29, 29, 31)
-    pdf.cell(
-        0,
-        9,
-        texto_pdf(f"Proposta Comercial · {orcamento.get('id', '')}"),
-        new_x="LMARGIN",
-        new_y="NEXT",
-    )
-    pdf.ln(2)
-
-    dados = [
-        ("Projeto", orcamento.get("descricao")),
-        ("Cliente", nome_cliente),
-        ("Local", orcamento.get("local_servico") or "A definir"),
-        ("Data", formatar_data(orcamento.get("data_criacao"))),
-    ]
-    for rotulo, valor in dados:
-        pdf.set_font("Helvetica", "B", 11)
-        pdf.set_text_color(110, 110, 115)
-        pdf.cell(35, 7, texto_pdf(rotulo))
-        pdf.set_font("Helvetica", "", 11)
-        pdf.set_text_color(29, 29, 31)
-        pdf.cell(0, 7, texto_pdf(valor), new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(6)
-
-    larguras = (88, 26, 28, 48)
-    cabecalhos = ("Serviço", "Qtd", "Unid.", "Investimento")
-    pdf.set_fill_color(245, 245, 247)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.set_text_color(110, 110, 115)
-    for largura, titulo in zip(larguras, cabecalhos):
-        alinha = "R" if titulo == "Investimento" else "L"
-        pdf.cell(largura, 9, texto_pdf(titulo), fill=True, align=alinha)
-    pdf.ln()
-
-    pdf.set_font("Helvetica", "", 10)
-    pdf.set_text_color(29, 29, 31)
-    for item in servicos_orc:
-        quantidade = para_numero(item.get("quantidade"))
-        custo_item = quantidade * para_numero(item.get("valor_unitario"))
-        valor_cliente_item = custo_item * fator_diluicao
-        pdf.cell(larguras[0], 8, texto_pdf(item.get("descricao"))[:46])
-        pdf.cell(larguras[1], 8, f"{quantidade:g}")
-        pdf.cell(larguras[2], 8, texto_pdf(item.get("unidade"))[:12])
-        pdf.cell(larguras[3], 8, formatar_moeda(valor_cliente_item), align="R")
-        pdf.ln()
-
-    if not servicos_orc:
-        pdf.cell(0, 8, texto_pdf("Nenhum serviço listado nesta proposta."))
-        pdf.ln()
-    pdf.ln(4)
-
-    largura_rotulo = sum(larguras[:3])
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.set_text_color(11, 37, 69)
-    pdf.cell(largura_rotulo, 10, "Investimento Total", align="R")
-    pdf.cell(larguras[3], 10, formatar_moeda(total_final), align="R")
-    pdf.ln(12)
-
-    limite_rev = int(float(orcamento.get("limite_revisoes") or 3))
-    valor_extra = para_numero(orcamento.get("valor_revisao_extra"))
-    pdf.set_fill_color(245, 245, 247)
-    pdf.set_font("Helvetica", "B", 10)
-    pdf.set_text_color(29, 29, 31)
-    pdf.cell(0, 8, texto_pdf("Condições de Revisão e Alterações"), fill=True, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Helvetica", "", 10)
-    pdf.set_text_color(110, 110, 115)
-    texto_rev = (
-        f"Este orçamento contempla até {limite_rev} rodada(s) de alterações/revisões sem custo adicional. "
-        f"A partir da {limite_rev + 1}ª solicitação de alteração, será cobrado o valor adicional de "
-        f"{formatar_moeda(valor_extra)} por revisão extra."
-    )
-    pdf.multi_cell(0, 6, texto_pdf(texto_rev))
-    return bytes(pdf.output())
-
-
-def desenhar_itens_orcamento(prefixo: str, servicos_catalogo: list) -> list:
-    """Desenha os dois blocos: Serviços do catálogo (visível) e Custos variáveis (interno)."""
+def desenhar_itens_orcamento(
+    prefixo: str, servicos_catalogo: list[Servico]
+) -> list[dict]:
+    """Desenha os blocos: Serviços do catálogo (visível) e Custos variáveis (interno)."""
     itens = st.session_state[f"{prefixo}_itens"]
-    ativos_srv = [s for s in servicos_catalogo if esta_ativo(s)]
-    mapa_srv = {str(s.get("id")): s for s in ativos_srv}
+    mapa_srv = {s.id: s for s in servicos_catalogo if s.ativo}
 
     st.markdown("**1. Serviços contratados (visível para o cliente)**")
     with st.container(border=True):
@@ -410,9 +306,9 @@ def desenhar_itens_orcamento(prefixo: str, servicos_catalogo: list) -> list:
                 "Serviço do catálogo",
                 options=list(mapa_srv.keys()),
                 format_func=lambda sid: (
-                    f"{mapa_srv[sid].get('nome')} — "
-                    f"{formatar_moeda(para_numero(mapa_srv[sid].get('custo_base')))} / "
-                    f"{mapa_srv[sid].get('unidade')}"
+                    f"{mapa_srv[sid].nome} — "
+                    f"{formatar_moeda(mapa_srv[sid].custo_base)} / "
+                    f"{mapa_srv[sid].unidade}"
                 ),
                 key=f"{prefixo}_srv_sel",
             )
@@ -463,7 +359,7 @@ def desenhar_itens_orcamento(prefixo: str, servicos_catalogo: list) -> list:
             key=f"{prefixo}_var_desc",
         )
         v3.number_input("Qtd", min_value=0.5, value=1.0, step=1.0, key=f"{prefixo}_var_qtd")
-        v4.selectbox("Unidade", UNIDADES, key=f"{prefixo}_var_un")
+        v4.selectbox("Unidade", list(UNIDADES_SERVICO), key=f"{prefixo}_var_un")
         v5.number_input(
             "Valor unit. (R$)", min_value=0.0, value=0.0, step=5.0, key=f"{prefixo}_var_val"
         )
@@ -507,7 +403,8 @@ def desenhar_itens_orcamento(prefixo: str, servicos_catalogo: list) -> list:
     return itens
 
 
-def desenhar_resumo_financeiro(itens: list, margem: float) -> None:
+def desenhar_resumo_financeiro(itens: list[dict], margem: float) -> None:
+    """Exibe o resumo interno de custos fixos, variáveis, margem e valor final."""
     custo_fixo, custo_var, custo_total, valor_final = resumo_lista_itens(itens, margem)
     lucro_estimado = valor_final - custo_total
     st.markdown(
@@ -522,17 +419,10 @@ def desenhar_resumo_financeiro(itens: list, margem: float) -> None:
     )
 
 
-def opcoes_de_clientes(clientes: list) -> dict:
-    return {
-        str(c.get("id")): str(c.get("nome_empresa") or c.get("id"))
-        for c in clientes
-        if esta_ativo(c)
-    }
-
-
 def construir_itens_model(
     orcamento_id: str, codigos: list[str], itens: list[dict]
 ) -> list[dict]:
+    """Converte as linhas em edição em dicionários validados por ItemCusto."""
     return [
         ItemCusto(
             id=codigo,
@@ -548,8 +438,15 @@ def construir_itens_model(
     ]
 
 
+# ==============================================================================
+# Modais de criação, edição e exclusão lógica
+# ==============================================================================
+
 @st.dialog("Novo orçamento", width="large")
-def novo_orcamento(clientes: list, servicos_catalogo: list) -> None:
+def novo_orcamento(
+    clientes: list[Cliente], servicos_catalogo: list[Servico]
+) -> None:
+    """Modal para criar um novo orçamento com serviços e custos variáveis."""
     servico = obter_servico()
     prefixo = "orc"
     st.session_state.setdefault(f"{prefixo}_itens", [])
@@ -630,33 +527,36 @@ def novo_orcamento(clientes: list, servicos_catalogo: list) -> None:
             servico.inserir_varios("itens_custo", dados_itens)
 
             st.session_state["aviso"] = f"Orçamento {novo_id} criado!"
-            limpar_chaves(prefixo)
+            limpar_chaves(f"{prefixo}_")
             st.rerun()
         except ValueError as erro:
             st.error(str(erro))
 
 
-def preparar_edicao(prefixo: str, orcamento: dict, itens_planilha: list) -> None:
+def preparar_edicao(
+    prefixo: str, orcamento: Orcamento, itens_planilha: list[ItemCusto]
+) -> None:
+    """Inicializa o estado do modal de edição uma única vez por abertura."""
     if st.session_state.get(f"{prefixo}_pronto"):
         return
-    status_atual = texto_puro(orcamento.get("status")).capitalize()
-    st.session_state[f"{prefixo}_cliente"] = str(orcamento.get("cliente_id"))
+    status_atual = orcamento.status.capitalize()
+    st.session_state[f"{prefixo}_cliente"] = orcamento.cliente_id
     st.session_state[f"{prefixo}_status"] = (
         status_atual if status_atual in STATUS_OPCOES else STATUS_OPCOES[0]
     )
-    st.session_state[f"{prefixo}_margem"] = para_numero(orcamento.get("margem_percentual"))
-    st.session_state[f"{prefixo}_descricao"] = texto_puro(orcamento.get("descricao"))
-    st.session_state[f"{prefixo}_local"] = texto_puro(orcamento.get("local_servico"))
-    st.session_state[f"{prefixo}_rev_lim"] = int(float(orcamento.get("limite_revisoes") or 3))
-    st.session_state[f"{prefixo}_rev_val"] = para_numero(orcamento.get("valor_revisao_extra"))
+    st.session_state[f"{prefixo}_margem"] = orcamento.margem_percentual
+    st.session_state[f"{prefixo}_descricao"] = orcamento.descricao
+    st.session_state[f"{prefixo}_local"] = orcamento.local_servico
+    st.session_state[f"{prefixo}_rev_lim"] = orcamento.limite_revisoes
+    st.session_state[f"{prefixo}_rev_val"] = orcamento.valor_revisao_extra
     st.session_state[f"{prefixo}_itens"] = [
         {
-            "descricao": texto_puro(i.get("descricao")),
-            "categoria": texto_puro(i.get("categoria")) or "serviço",
-            "quantidade": para_numero(i.get("quantidade")),
-            "unidade": texto_puro(i.get("unidade")) or "serviço",
-            "valor_unitario": para_numero(i.get("valor_unitario")),
-            "tipo_item": texto_puro(i.get("tipo_item")) or "servico",
+            "descricao": i.descricao,
+            "categoria": i.categoria,
+            "quantidade": i.quantidade,
+            "unidade": i.unidade,
+            "valor_unitario": i.valor_unitario,
+            "tipo_item": i.tipo_item,
         }
         for i in itens_do_orcamento(orcamento, itens_planilha)
     ]
@@ -665,24 +565,27 @@ def preparar_edicao(prefixo: str, orcamento: dict, itens_planilha: list) -> None
 
 @st.dialog("Editar orçamento", width="large")
 def editar_orcamento(
-    orcamento: dict, clientes: list, itens_planilha: list, servicos_catalogo: list
+    orcamento: Orcamento,
+    clientes: list[Cliente],
+    mapa_clientes: dict[str, Cliente],
+    itens_planilha: list[ItemCusto],
+    servicos_catalogo: list[Servico],
 ) -> None:
+    """Modal para editar dados, itens e condições de revisão de um orçamento."""
     servico = obter_servico()
-    id_orcamento = str(orcamento.get("id"))
-    prefixo = f"edit_orc_{id_orcamento}"
+    prefixo = f"edit_orc_{orcamento.id}"
     preparar_edicao(prefixo, orcamento, itens_planilha)
 
     opcoes = opcoes_de_clientes(clientes)
-    cliente_atual = str(orcamento.get("cliente_id"))
-    if cliente_atual not in opcoes:
-        opcoes[cliente_atual] = cliente_atual
+    if orcamento.cliente_id not in opcoes:
+        opcoes[orcamento.cliente_id] = nome_do_cliente(mapa_clientes, orcamento.cliente_id)
 
     with st.container(border=True):
         fixos = st.columns(2)
-        fixos[0].text_input("Código", value=id_orcamento, disabled=True)
+        fixos[0].text_input("Código", value=orcamento.id, disabled=True)
         fixos[1].text_input(
             "Data de criação",
-            value=formatar_data(orcamento.get("data_criacao")),
+            value=formatar_data(orcamento.data_criacao),
             disabled=True,
         )
         linha1 = st.columns([2, 1, 1])
@@ -723,46 +626,45 @@ def editar_orcamento(
             st.error("Deixe pelo menos um serviço no orçamento.")
             return
         try:
-            modelo_atual = Orcamento.from_dict(orcamento)
             modelo_atualizado = Orcamento(
-                id=modelo_atual.id,
+                id=orcamento.id,
                 cliente_id=st.session_state[f"{prefixo}_cliente"],
                 descricao=descricao,
                 margem_percentual=margem,
-                data_criacao=modelo_atual.data_criacao,
+                data_criacao=orcamento.data_criacao,
                 status=st.session_state[f"{prefixo}_status"],
-                ativo=modelo_atual.ativo,
+                ativo=orcamento.ativo,
                 limite_revisoes=int(limite_revisoes),
                 valor_revisao_extra=float(valor_revisao_extra),
                 local_servico=local_servico,
             )
             codigos = proximos_codigos(servico, "itens_custo", "ITM", len(itens))
-            dados_itens = construir_itens_model(id_orcamento, codigos, itens)
+            dados_itens = construir_itens_model(orcamento.id, codigos, itens)
 
-            servico.atualizar("orcamentos", id_orcamento, modelo_atualizado.to_dict())
+            servico.atualizar("orcamentos", orcamento.id, modelo_atualizado.to_dict())
 
             for antigo in itens_do_orcamento(orcamento, itens_planilha):
-                dados_antigo = dict(antigo)
-                dados_antigo["orcamento_id"] = f"{id_orcamento}-removido"
-                servico.atualizar("itens_custo", antigo["id"], dados_antigo)
+                dados_antigo = antigo.to_dict()
+                dados_antigo["orcamento_id"] = f"{orcamento.id}-removido"
+                servico.atualizar("itens_custo", antigo.id, dados_antigo)
 
             servico.inserir_varios("itens_custo", dados_itens)
 
-            st.session_state["aviso"] = f"Orçamento {id_orcamento} atualizado."
-            limpar_chaves(prefixo)
+            st.session_state["aviso"] = f"Orçamento {orcamento.id} atualizado."
+            limpar_chaves(f"{prefixo}_")
             st.rerun()
         except ValueError as erro:
             st.error(str(erro))
 
 
 @st.dialog("Excluir orçamento")
-def confirmar_exclusao(orcamento: dict) -> None:
-    id_orcamento = str(orcamento.get("id"))
-    nome = orcamento.get("descricao") or id_orcamento
+def confirmar_exclusao(orcamento: Orcamento) -> None:
+    """Modal de confirmação para exclusão lógica do orçamento."""
+    nome = orcamento.descricao or orcamento.id
     st.markdown(f"Você vai excluir **{nome}**. Ele some da lista, mas fica na planilha.")
-    with st.form(f"form_exclusao_orc_{id_orcamento}"):
+    with st.form(f"form_exclusao_orc_{orcamento.id}"):
         palavra = st.text_input(
-            "Digite confirmo e aperte Enter", key=f"palavra_orc_{id_orcamento}"
+            "Digite confirmo e aperte Enter", key=f"palavra_orc_{orcamento.id}"
         )
         enviado = st.form_submit_button("Excluir")
     if enviado:
@@ -770,44 +672,62 @@ def confirmar_exclusao(orcamento: dict) -> None:
             st.error("Digite exatamente: confirmo")
             return
         try:
-            dados = dict(orcamento)
-            dados["ativo"] = False
-            obter_servico().atualizar("orcamentos", id_orcamento, dados)
-            st.session_state["aviso"] = f"Orçamento {id_orcamento} excluído."
+            inativo = Orcamento(
+                id=orcamento.id,
+                cliente_id=orcamento.cliente_id,
+                descricao=orcamento.descricao,
+                margem_percentual=orcamento.margem_percentual,
+                data_criacao=orcamento.data_criacao,
+                status=orcamento.status,
+                ativo=False,
+                limite_revisoes=orcamento.limite_revisoes,
+                valor_revisao_extra=orcamento.valor_revisao_extra,
+                local_servico=orcamento.local_servico,
+            )
+            obter_servico().atualizar("orcamentos", inativo.id, inativo.to_dict())
+            st.session_state["aviso"] = f"Orçamento {orcamento.id} excluído."
             st.rerun()
         except ValueError as erro:
             st.error(str(erro))
 
 
-def desenhar_cabecalho(clientes: list, servicos_catalogo: list) -> None:
+# ==============================================================================
+# Componentes da interface
+# ==============================================================================
+
+def desenhar_cabecalho(
+    clientes: list[Cliente], servicos_catalogo: list[Servico]
+) -> None:
+    """Renderiza título da página e botão de novo orçamento."""
     esquerda, direita = st.columns([4, 1])
     with esquerda:
-        st.markdown(
-            "<div class='cabecalho-pagina'><div class='sobretitulo'>"
-            "Gestão social</div><h1>Orçamentos</h1>"
-            "<p>Combine serviços, custos variáveis, revisões e margem final.</p>"
-            "</div>",
-            unsafe_allow_html=True,
+        desenhar_cabecalho_pagina(
+            "Gestão social",
+            "Orçamentos",
+            "Combine serviços, custos variáveis, revisões e margem final.",
         )
     with direita:
         if st.button("➕ Novo orçamento", use_container_width=True):
-            limpar_chaves("orc")
+            limpar_chaves("orc_")
             novo_orcamento(clientes, servicos_catalogo)
 
 
 def desenhar_linha(
-    orcamento: dict,
+    orcamento: Orcamento,
     indice: int,
-    nomes: dict,
-    itens: list,
-    clientes: list,
-    servicos_catalogo: list,
+    mapa_clientes: dict[str, Cliente],
+    itens: list[ItemCusto],
+    clientes: list[Cliente],
+    servicos_catalogo: list[Servico],
 ) -> None:
-    nome, cliente, data, valor, status, acoes = st.columns([1.3, 1, 0.8, 0.8, 0.8, 0.9])
-    nome_cliente = nomes.get(str(orcamento.get("cliente_id")), "")
+    """Renderiza uma linha da listagem de orçamentos."""
+    nome, cliente, data, valor, status, acoes = st.columns(
+        COLUNAS_ORCAMENTOS, vertical_alignment="center"
+    )
+    nome_cliente = nome_do_cliente(mapa_clientes, orcamento.cliente_id)
     nome.markdown(
-        f"<div class='celula-nome'>{texto_seguro(orcamento.get('descricao'))}"
-        f"<div class='celula-codigo'>{texto_seguro(orcamento.get('id'))}</div></div>",
+        f"<div class='celula-nome'>{texto_seguro(orcamento.descricao)}"
+        f"<div class='celula-sub'>{texto_seguro(orcamento.id)}</div></div>",
         unsafe_allow_html=True,
     )
     cliente.markdown(
@@ -815,7 +735,7 @@ def desenhar_linha(
         unsafe_allow_html=True,
     )
     data.markdown(
-        f"<div class='celula'>{formatar_data(orcamento.get('data_criacao'))}</div>",
+        f"<div class='celula'>{formatar_data(orcamento.data_criacao)}</div>",
         unsafe_allow_html=True,
     )
     valor.markdown(
@@ -823,32 +743,39 @@ def desenhar_linha(
         unsafe_allow_html=True,
     )
     status.markdown(
-        f"<div class='celula'>{etiqueta_status(orcamento.get('status'))}</div>",
+        f"<div class='celula'>{etiqueta_status(orcamento.status)}</div>",
         unsafe_allow_html=True,
     )
     with acoes:
         baixar, editar, excluir = st.columns(3)
         baixar.download_button(
             "⬇",
-            data=lambda orc=orcamento, its=itens, nome_cli=nome_cliente: gerar_pdf(
+            data=lambda orc=orcamento, its=itens, nome_cli=nome_cliente: gerar_pdf_orcamento(
                 orc, its, nome_cli
             ),
-            file_name=f"orcamento_{orcamento.get('id', indice)}.pdf",
+            file_name=f"orcamento_{orcamento.id}.pdf",
             mime="application/pdf",
             key=f"baixar_{indice}",
             help="Baixar proposta em PDF",
             on_click="ignore",
         )
         if editar.button("✏️", key=f"editar_{indice}", help="Editar registro"):
-            limpar_chaves(f"edit_orc_{orcamento.get('id')}")
-            editar_orcamento(orcamento, clientes, itens, servicos_catalogo)
+            limpar_chaves(f"edit_orc_{orcamento.id}_")
+            editar_orcamento(
+                orcamento, clientes, mapa_clientes, itens, servicos_catalogo
+            )
         if excluir.button("🗑", key=f"excluir_{indice}", help="Excluir registro"):
             confirmar_exclusao(orcamento)
 
 
 def desenhar_lista(
-    orcamentos: list, nomes: dict, itens: list, clientes: list, servicos_catalogo: list
+    orcamentos: list[Orcamento],
+    mapa_clientes: dict[str, Cliente],
+    itens: list[ItemCusto],
+    clientes: list[Cliente],
+    servicos_catalogo: list[Servico],
 ) -> None:
+    """Renderiza o card com busca, refresh e tabela de orçamentos."""
     with st.container(border=True):
         titulo, btn_atualizar, campo_busca = st.columns(
             [2.7, 0.3, 2], vertical_alignment="center"
@@ -860,42 +787,48 @@ def desenhar_lista(
             key="atualizar_lista_orcamentos",
             help="Atualizar lista",
         ):
-            st.cache_data.clear()
+            limpar_cache()
             st.rerun()
         busca = campo_busca.text_input(
             "Buscar", placeholder="Buscar registros", label_visibility="collapsed"
         )
-        st.markdown(
-            "<div class='cabecalho-tabela'><div>Orçamento</div><div>Cliente</div>"
-            "<div>Data</div><div>Valor</div><div>Status</div><div></div></div>",
-            unsafe_allow_html=True,
-        )
-        ativos = [o for o in orcamentos if esta_ativo(o)]
-        encontrados = filtrar(ativos, busca, nomes)
+        desenhar_cabecalho_tabela(COLUNAS_ORCAMENTOS, ROTULOS_ORCAMENTOS)
+        ativos = [o for o in orcamentos if o.ativo]
+        encontrados = filtrar(ativos, busca, mapa_clientes)
         if not encontrados:
             st.markdown(
                 "<div class='vazio'>Nenhum orçamento ainda.</div>",
                 unsafe_allow_html=True,
             )
         for indice, orcamento in enumerate(encontrados):
-            desenhar_linha(orcamento, indice, nomes, itens, clientes, servicos_catalogo)
+            desenhar_linha(
+                orcamento, indice, mapa_clientes, itens, clientes, servicos_catalogo
+            )
 
+
+# ==============================================================================
+# Ponto de entrada
+# ==============================================================================
 
 def main() -> None:
+    """Monta a página de orçamentos."""
     servico = obter_servico()
     exigir_login(servico)
 
+    aplicar_css_pagina()
     st.markdown(CSS_ORCAMENTOS, unsafe_allow_html=True)
 
     if "aviso" in st.session_state:
         st.success(st.session_state.pop("aviso"))
-    orcamentos = servico.listar("orcamentos")
-    itens = servico.listar("itens_custo")
-    clientes = servico.listar("clientes")
-    servicos_catalogo = servico.listar("servicos")
-    nomes = {str(c.get("id")): str(c.get("nome_empresa") or "") for c in clientes}
+
+    orcamentos = carregar_orcamentos(servico)
+    itens = carregar_itens(servico)
+    clientes = carregar_clientes(servico)
+    servicos_catalogo = carregar_servicos(servico)
+    mapa_clientes = {c.id: c for c in clientes}
+
     desenhar_cabecalho(clientes, servicos_catalogo)
-    desenhar_lista(orcamentos, nomes, itens, clientes, servicos_catalogo)
+    desenhar_lista(orcamentos, mapa_clientes, itens, clientes, servicos_catalogo)
     st.caption("SofiM · Gestão para quem transforma.")
 
 

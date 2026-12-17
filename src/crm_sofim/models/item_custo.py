@@ -1,45 +1,71 @@
-"""Modelo para linhas de serviço e custos variáveis de um orçamento."""
+"""Modelo de domínio de Item de Custo do orçamento no CRM SofiM."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 
-TIPOS_ITEM = {"servico", "custo_variavel"}
+from crm_sofim.models._conversoes import para_float, texto_limpo
+
+TIPOS_ITEM = ("servico", "custo_variavel")
+
+_ALIASES_TIPO = {
+    "servico": "servico",
+    "serviço": "servico",
+    "custo_variavel": "custo_variavel",
+    "custo variavel": "custo_variavel",
+    "custo variável": "custo_variavel",
+}
 
 
 @dataclass
 class ItemCusto:
-    """Uma linha do orçamento: serviço contratado (visível) ou custo variável (interno)."""
+    """Representa uma linha de serviço ou custo variável dentro de um orçamento."""
 
     id: str
     orcamento_id: str
     descricao: str
-    categoria: str
-    quantidade: float
-    unidade: str
-    valor_unitario: float
+    categoria: str = "serviço"
+    quantidade: float = 1.0
+    unidade: str = "serviço"
+    valor_unitario: float = 0.0
     tipo_item: str = "servico"
 
     def __post_init__(self) -> None:
-        if not self.orcamento_id.strip():
-            raise ValueError("O ID do orçamento é obrigatório.")
-        if not self.descricao.strip():
-            raise ValueError("A descrição é obrigatória.")
-        if self.quantidade <= 0:
-            raise ValueError("A quantidade deve ser maior que zero.")
+        self.id = texto_limpo(self.id)
+        self.orcamento_id = texto_limpo(self.orcamento_id)
+        self.descricao = texto_limpo(self.descricao)
+        self.categoria = texto_limpo(self.categoria) or "serviço"
+        self.quantidade = para_float(self.quantidade)
+        self.unidade = texto_limpo(self.unidade) or "serviço"
+        self.valor_unitario = para_float(self.valor_unitario)
+        tipo_bruto = texto_limpo(self.tipo_item).lower() or "servico"
+        self.tipo_item = _ALIASES_TIPO.get(tipo_bruto, tipo_bruto)
+        self.validar()
+
+    def validar(self) -> None:
+        if not self.id:
+            raise ValueError("O código do item é obrigatório.")
+        if not self.orcamento_id:
+            raise ValueError("O código do orçamento do item é obrigatório.")
+        if not self.descricao:
+            raise ValueError("A descrição do item é obrigatória.")
+        if self.quantidade < 0:
+            raise ValueError("A quantidade não pode ser negativa.")
         if self.valor_unitario < 0:
             raise ValueError("O valor unitário não pode ser negativo.")
-
-        self.descricao = self.descricao.strip()
-        self.categoria = self.categoria.strip().lower()
-        self.tipo_item = self.tipo_item.strip().lower() or "servico"
         if self.tipo_item not in TIPOS_ITEM:
-            self.tipo_item = "servico"
+            raise ValueError(
+                f"Tipo de item inválido ({self.tipo_item!r}). Use 'servico' ou 'custo_variavel'."
+            )
 
     @property
-    def total(self) -> float:
-        """Quantidade vezes valor unitário."""
-        return self.quantidade * self.valor_unitario
+    def eh_custo_variavel(self) -> bool:
+        return self.tipo_item == "custo_variavel"
 
-    def to_dict(self) -> dict:
-        """Converte o item para um dicionário pronto para o Google Sheets."""
+    @property
+    def subtotal(self) -> float:
+        return round(self.quantidade * self.valor_unitario, 2)
+
+    def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
             "orcamento_id": self.orcamento_id,
@@ -47,20 +73,19 @@ class ItemCusto:
             "categoria": self.categoria,
             "quantidade": self.quantidade,
             "unidade": self.unidade,
-            "valor_unitario": self.valor_unitario,
+            "valor_unitario": round(self.valor_unitario, 2),
             "tipo_item": self.tipo_item,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "ItemCusto":
-        """Reconstrói um item a partir de uma linha da planilha."""
+    def from_dict(cls, dados: dict) -> "ItemCusto":
         return cls(
-            id=str(data["id"]),
-            orcamento_id=str(data["orcamento_id"]),
-            descricao=str(data["descricao"]),
-            categoria=str(data["categoria"]),
-            quantidade=float(data["quantidade"]),
-            unidade=str(data["unidade"]),
-            valor_unitario=float(data["valor_unitario"]),
-            tipo_item=str(data.get("tipo_item") or "servico"),
+            id=dados.get("id", ""),
+            orcamento_id=dados.get("orcamento_id", ""),
+            descricao=dados.get("descricao", ""),
+            categoria=dados.get("categoria", "serviço"),
+            quantidade=dados.get("quantidade", 1.0),
+            unidade=dados.get("unidade", "serviço"),
+            valor_unitario=dados.get("valor_unitario", 0.0),
+            tipo_item=dados.get("tipo_item", "servico"),
         )

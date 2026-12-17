@@ -1,29 +1,13 @@
 """Modelo de domínio de Serviço e Pacote do catálogo SofiM."""
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from crm_sofim.models.precificacao import ConfigPrecificacao, para_bool, para_float
+from crm_sofim.models._conversoes import para_bool, para_float, texto_limpo
+from crm_sofim.models.precificacao import ConfigPrecificacao
 
 UNIDADES_SERVICO = ("serviço", "hora", "dia", "unidade", "km")
 TIPOS_SERVICO = ("servico", "pacote")
-
-
-def _texto_limpo(valor: object) -> str:
-    """Converte valor em texto limpo, tratando None e NaN como vazio."""
-    if valor is None:
-        return ""
-    if isinstance(valor, float) and math.isnan(valor):
-        return ""
-    texto = str(valor).strip()
-    return "" if texto.lower() == "nan" else texto
-
-
-def _float_seguro(valor: object) -> float:
-    """Converte valor para float finito, retornando 0.0 em caso de NaN/Inf."""
-    numero = para_float(valor)
-    return numero if math.isfinite(numero) else 0.0
 
 
 @dataclass
@@ -37,28 +21,27 @@ class Servico:
     custo_base: float = 0.0
     composicao_interna: str = ""
     ativo: bool = True
-    # Campos opcionais (Sebrae) — compatíveis com linhas antigas de 7 colunas
     tipo: str = "servico"
     custo_direto: float = 0.0
     horas_estimadas: float = 0.0
     preco_praticado: float = 0.0
 
     def __post_init__(self) -> None:
-        self.id = _texto_limpo(self.id)
-        self.nome = _texto_limpo(self.nome)
-        self.descricao = _texto_limpo(self.descricao)
-        self.unidade = _texto_limpo(self.unidade).lower() or "serviço"
+        self.id = texto_limpo(self.id)
+        self.nome = texto_limpo(self.nome)
+        self.descricao = texto_limpo(self.descricao)
+        self.unidade = texto_limpo(self.unidade).lower() or "serviço"
         if self.unidade == "servico":
             self.unidade = "serviço"
-        self.composicao_interna = _texto_limpo(self.composicao_interna)
+        self.composicao_interna = texto_limpo(self.composicao_interna)
         self.ativo = para_bool(self.ativo, padrao=True)
-        self.tipo = _texto_limpo(self.tipo).lower() or "servico"
+        self.tipo = texto_limpo(self.tipo).lower() or "servico"
         if self.tipo == "serviço":
             self.tipo = "servico"
-        self.custo_base = _float_seguro(self.custo_base)
-        self.custo_direto = _float_seguro(self.custo_direto)
-        self.horas_estimadas = _float_seguro(self.horas_estimadas)
-        self.preco_praticado = _float_seguro(self.preco_praticado)
+        self.custo_base = para_float(self.custo_base)
+        self.custo_direto = para_float(self.custo_direto)
+        self.horas_estimadas = para_float(self.horas_estimadas)
+        self.preco_praticado = para_float(self.preco_praticado)
         self.validar()
 
     def validar(self) -> None:
@@ -67,7 +50,9 @@ class Servico:
         if not self.nome:
             raise ValueError("Informe o nome do serviço.")
         if self.unidade not in UNIDADES_SERVICO:
-            self.unidade = "serviço"
+            raise ValueError(
+                f"Unidade inválida ({self.unidade!r}). Use: {', '.join(UNIDADES_SERVICO)}."
+            )
         if self.tipo not in TIPOS_SERVICO:
             raise ValueError("Tipo inválido. Use 'servico' ou 'pacote'.")
         if self.custo_base < 0:
@@ -104,19 +89,7 @@ class Servico:
 
     def desativado(self) -> "Servico":
         """Retorna cópia do serviço marcada como inativa (exclusão lógica)."""
-        return Servico(
-            id=self.id,
-            nome=self.nome,
-            descricao=self.descricao,
-            unidade=self.unidade,
-            custo_base=self.custo_base,
-            composicao_interna=self.composicao_interna,
-            ativo=False,
-            tipo=self.tipo,
-            custo_direto=self.custo_direto,
-            horas_estimadas=self.horas_estimadas,
-            preco_praticado=self.preco_praticado,
-        )
+        return replace(self, ativo=False)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -136,15 +109,15 @@ class Servico:
     @classmethod
     def from_dict(cls, dados: dict) -> "Servico":
         return cls(
-            id=dados.get("id"),
-            nome=dados.get("nome"),
-            descricao=dados.get("descricao"),
-            unidade=dados.get("unidade"),
-            custo_base=dados.get("custo_base"),
-            composicao_interna=dados.get("composicao_interna"),
+            id=dados.get("id", ""),
+            nome=dados.get("nome", ""),
+            descricao=dados.get("descricao", ""),
+            unidade=dados.get("unidade", "serviço"),
+            custo_base=dados.get("custo_base", 0.0),
+            composicao_interna=dados.get("composicao_interna", ""),
             ativo=dados.get("ativo", True),
-            tipo=dados.get("tipo"),
-            custo_direto=dados.get("custo_direto"),
-            horas_estimadas=dados.get("horas_estimadas"),
-            preco_praticado=dados.get("preco_praticado"),
+            tipo=dados.get("tipo", "servico"),
+            custo_direto=dados.get("custo_direto", 0.0),
+            horas_estimadas=dados.get("horas_estimadas", 0.0),
+            preco_praticado=dados.get("preco_praticado", 0.0),
         )

@@ -1,88 +1,107 @@
-"""Modelo para orçamentos."""
-from dataclasses import dataclass
+"""Modelo de domínio de Orçamento do CRM SofiM."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
 from datetime import date
 
-from crm_sofim.utils.serializers import data_para_iso, para_bool, para_data
-from crm_sofim.utils.validators import validar_status
+from crm_sofim.models._conversoes import (
+    data_iso,
+    para_bool,
+    para_float,
+    para_int,
+    texto_limpo,
+)
 
-STATUS_ORCAMENTO = {"rascunho", "enviado", "aprovado", "recusado"}
+STATUS_ORCAMENTO_PADRAO = (
+    "Rascunho",
+    "Enviado",
+    "Aprovado",
+    "Recusado",
+    "Contrato gerado",
+)
 
 
 @dataclass
 class Orcamento:
-    """Orçamento de um cliente: custos fixos + custos variáveis + margem final."""
+    """Representa uma proposta comercial (orçamento)."""
 
     id: str
     cliente_id: str
     descricao: str
-    margem_percentual: float
-    data_criacao: date | None = None
-    status: str = "rascunho"
+    margem_percentual: float = 0.0
+    data_criacao: str = ""
+    status: str = "Rascunho"
     ativo: bool = True
     limite_revisoes: int = 3
     valor_revisao_extra: float = 0.0
     local_servico: str = ""
 
     def __post_init__(self) -> None:
-        if not self.cliente_id.strip():
-            raise ValueError("O ID do cliente é obrigatório.")
+        self.id = texto_limpo(self.id)
+        self.cliente_id = texto_limpo(self.cliente_id)
+        self.descricao = texto_limpo(self.descricao)
+        self.margem_percentual = para_float(self.margem_percentual)
+        self.data_criacao = data_iso(self.data_criacao) or date.today().isoformat()
+        self.status = texto_limpo(self.status) or "Rascunho"
+        self.ativo = para_bool(self.ativo, padrao=True)
+        self.limite_revisoes = para_int(self.limite_revisoes, padrao=3)
+        self.valor_revisao_extra = para_float(self.valor_revisao_extra)
+        self.local_servico = texto_limpo(self.local_servico)
+        self.validar()
 
-        if not self.descricao.strip():
-            raise ValueError("A descrição é obrigatória.")
-
+    def validar(self) -> None:
+        if not self.id:
+            raise ValueError("O código do orçamento é obrigatório.")
+        if not self.cliente_id:
+            raise ValueError("O cliente do orçamento é obrigatório.")
+        if not self.descricao:
+            raise ValueError("A descrição do orçamento é obrigatória.")
         if self.margem_percentual < 0:
-            raise ValueError("A margem não pode ser negativa.")
-
+            raise ValueError("A margem percentual não pode ser negativa.")
         if self.limite_revisoes < 0:
             raise ValueError("O limite de revisões não pode ser negativo.")
-
         if self.valor_revisao_extra < 0:
-            raise ValueError("O valor por revisão extra não pode ser negativo.")
+            raise ValueError("O valor da revisão extra não pode ser negativo.")
 
-        self.status = self.status.strip().lower()
+    def com_status(self, novo_status: str) -> "Orcamento":
+        """Retorna cópia completa do orçamento com novo status."""
+        return replace(self, status=novo_status)
 
-        if not validar_status(self.status, STATUS_ORCAMENTO):
-            raise ValueError(
-                f"Status inválido. Escolha entre: {', '.join(sorted(STATUS_ORCAMENTO))}."
-            )
+    def desativado(self) -> "Orcamento":
+        """Retorna cópia do orçamento marcada como inativa (exclusão lógica)."""
+        return replace(self, ativo=False)
 
-        self.descricao = self.descricao.strip()
-        self.local_servico = self.local_servico.strip()
-
-        if self.data_criacao is None:
-            self.data_criacao = date.today()
-
-    def preco_final(self, custo_total: float) -> float:
-        """Calcula o custo total (fixo + variável) acrescido da margem."""
-        return custo_total * (1 + self.margem_percentual / 100)
-
-    def to_dict(self) -> dict:
-        """Converte o orçamento para o formato do Google Sheets."""
+    def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
             "cliente_id": self.cliente_id,
             "descricao": self.descricao,
-            "margem_percentual": self.margem_percentual,
-            "data_criacao": data_para_iso(self.data_criacao),
+            "margem_percentual": round(self.margem_percentual, 2),
+            "data_criacao": self.data_criacao,
             "status": self.status,
             "ativo": self.ativo,
             "limite_revisoes": self.limite_revisoes,
-            "valor_revisao_extra": self.valor_revisao_extra,
+            "valor_revisao_extra": round(self.valor_revisao_extra, 2),
             "local_servico": self.local_servico,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Orcamento":
-        """Reconstrói um orçamento a partir de uma linha da planilha."""
+    def from_dict(cls, dados: dict) -> "Orcamento":
+        limite_bruto = dados.get("limite_revisoes")
+        limite_padrao = (
+            3
+            if limite_bruto is None or texto_limpo(limite_bruto) == ""
+            else limite_bruto
+        )
         return cls(
-            id=str(data["id"]),
-            cliente_id=str(data["cliente_id"]),
-            descricao=str(data["descricao"]),
-            margem_percentual=float(data.get("margem_percentual") or 0),
-            data_criacao=para_data(data["data_criacao"]),
-            status=str(data.get("status") or "rascunho"),
-            ativo=para_bool(data.get("ativo", True)),
-            limite_revisoes=int(float(data.get("limite_revisoes") or 3)),
-            valor_revisao_extra=float(data.get("valor_revisao_extra") or 0),
-            local_servico=str(data.get("local_servico") or ""),
+            id=dados.get("id", ""),
+            cliente_id=dados.get("cliente_id", ""),
+            descricao=dados.get("descricao", ""),
+            margem_percentual=dados.get("margem_percentual", 0.0),
+            data_criacao=dados.get("data_criacao", ""),
+            status=dados.get("status", "Rascunho"),
+            ativo=dados.get("ativo", True),
+            limite_revisoes=limite_padrao,
+            valor_revisao_extra=dados.get("valor_revisao_extra", 0.0),
+            local_servico=dados.get("local_servico", ""),
         )
