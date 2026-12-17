@@ -12,7 +12,7 @@ from crm_sofim.models.orcamento import Orcamento
 from crm_sofim.models.precificacao import ConfigPrecificacao
 from crm_sofim.models.servico import Servico, UNIDADES_SERVICO
 from crm_sofim.services.auth_service import exigir_login
-from crm_sofim.services.sheets_service import SheetsService
+from crm_sofim.services.sheets_service import SheetsService, limpar_cache
 from crm_sofim.ui.tema import aplicar_tema
 
 # ==============================================================================
@@ -74,7 +74,6 @@ CSS_ORCAMENTOS = """
 }
 .cabecalho-pagina h1 { margin: 0 0 4px 0; }
 .cabecalho-pagina p { color: #6e6e73; margin: 0 0 16px 0; font-size: 15px; }
-
 .cabecalho-tabela {
     display: flex;
     gap: 1rem;
@@ -98,21 +97,19 @@ CSS_ORCAMENTOS = """
 }
 .celula-codigo { font-size: 12px; color: #6e6e73; font-weight: 400; }
 .vazio { color: #6e6e73; padding: 20px 16px; font-size: 14px; }
-
 .etiqueta {
     display: inline-block;
     padding: 3px 10px;
     border-radius: 9999px;
     font-size: 12px;
     font-weight: 500;
-    margin-top: 8px;
+    margin-top: 4px;
 }
 .status-rascunho { background: #f2f2f7; color: #6e6e73; }
 .status-enviado  { background: #e8f1fb; color: #0066cc; }
 .status-aprovado { background: #e3f4e6; color: #1f7a3a; }
 .status-recusado { background: #fdecec; color: #c0392b; }
 .status-contrato { background: #efe8fd; color: #5b3cc4; }
-
 .resumo-box {
     background: #f5f5f7;
     border-radius: 14px;
@@ -136,13 +133,12 @@ CSS_ORCAMENTOS = """
     margin-top: 8px;
     padding-top: 8px;
 }
-
-/* Botões discretos nas linhas da tabela */
 [class*="st-key-orc_edit_"] button,
 [class*="st-key-orc_pdf_"] button,
 [class*="st-key-orc_del_"] button,
 [class*="st-key-orc_rest_"] button,
-[class*="st-key-rm_"] button {
+[class*="st-key-rm_"] button,
+[class*="st-key-atualizar_orcamentos"] button {
     background: transparent !important;
     border: 1px solid #e0e0e0 !important;
     box-shadow: none !important;
@@ -152,17 +148,28 @@ CSS_ORCAMENTOS = """
     color: #1d1d1f !important;
     border-radius: 10px !important;
 }
+[class*="st-key-atualizar_orcamentos"] button {
+    border: none !important;
+    color: #6e6e73 !important;
+}
 [class*="st-key-orc_edit_"] button p,
 [class*="st-key-orc_pdf_"] button p,
 [class*="st-key-orc_del_"] button p,
 [class*="st-key-orc_rest_"] button p,
-[class*="st-key-rm_"] button p {
+[class*="st-key-rm_"] button p,
+[class*="st-key-orc_edit_"] button span,
+[class*="st-key-orc_pdf_"] button span,
+[class*="st-key-orc_del_"] button span,
+[class*="st-key-orc_rest_"] button span,
+[class*="st-key-rm_"] button span,
+[class*="st-key-atualizar_orcamentos"] button span {
     color: #1d1d1f !important;
-    font-size: 14px !important;
+    font-size: 16px !important;
 }
 [class*="st-key-orc_edit_"] button:hover,
 [class*="st-key-orc_pdf_"] button:hover,
-[class*="st-key-orc_rest_"] button:hover {
+[class*="st-key-orc_rest_"] button:hover,
+[class*="st-key-atualizar_orcamentos"] button:hover {
     background: #f5f5f7 !important;
 }
 [class*="st-key-orc_del_"] button:hover,
@@ -170,7 +177,10 @@ CSS_ORCAMENTOS = """
     background: #fdecec !important;
     border-color: #f5c2be !important;
 }
-
+[class*="st-key-orc_del_"] button:hover span,
+[class*="st-key-rm_"] button:hover span {
+    color: #c0392b !important;
+}
 [data-testid="stDownloadButton"] > button {
     border-radius: 9999px;
 }
@@ -183,8 +193,14 @@ CSS_ORCAMENTOS = """
 # ==============================================================================
 
 
+@st.cache_resource
+def obter_servico() -> SheetsService:
+    """Abre a conexão com a planilha uma única vez e reaproveita."""
+    return SheetsService()
+
+
 def texto_seguro(valor: object) -> str:
-    return html.escape(str(valor or "").strip())
+    return html.escape(str(valor if valor is not None else "").strip())
 
 
 def formatar_moeda(valor: float) -> str:
@@ -192,7 +208,7 @@ def formatar_moeda(valor: float) -> str:
 
 
 def formatar_data(valor: object) -> str:
-    texto = str(valor or "").strip()[:10]
+    texto = str(valor if valor is not None else "").strip()[:10]
     try:
         return date.fromisoformat(texto).strftime("%d/%m/%Y")
     except ValueError:
@@ -200,7 +216,7 @@ def formatar_data(valor: object) -> str:
 
 
 def para_data_obj(valor: object) -> date:
-    texto = str(valor or "").strip()[:10]
+    texto = str(valor if valor is not None else "").strip()[:10]
     try:
         return date.fromisoformat(texto)
     except ValueError:
@@ -256,49 +272,68 @@ def garantir_tabelas(servico: SheetsService) -> None:
 
 
 def carregar_clientes(servico: SheetsService) -> list[Cliente]:
-    resultado = []
+    resultado: list[Cliente] = []
     for r in servico.listar("clientes"):
-        if str(r.get("id", "")).strip():
+        if not str(r.get("id", "")).strip():
+            continue
+        try:
             resultado.append(Cliente.from_dict(r))
+        except ValueError:
+            continue
     return resultado
 
 
 def carregar_servicos(servico: SheetsService) -> list[Servico]:
-    resultado = []
+    resultado: list[Servico] = []
     for r in servico.listar("servicos"):
-        if str(r.get("id", "")).strip():
+        if not str(r.get("id", "")).strip():
+            continue
+        try:
             resultado.append(Servico.from_dict(r))
+        except ValueError:
+            continue
     return resultado
 
 
 def carregar_config_precificacao(servico: SheetsService) -> ConfigPrecificacao | None:
     try:
         linhas = servico.listar("config_precificacao")
-        if linhas and str(linhas[0].get("id", "")).strip():
-            return ConfigPrecificacao.from_dict(linhas[0])
     except Exception:
         return None
-    return None
+    if not linhas:
+        return None
+    try:
+        return ConfigPrecificacao.from_dict(linhas[0])
+    except ValueError:
+        return None
 
 
 def carregar_orcamentos(servico: SheetsService) -> list[Orcamento]:
-    resultado = []
+    resultado: list[Orcamento] = []
     for r in servico.listar("orcamentos"):
-        if str(r.get("id", "")).strip():
+        if not str(r.get("id", "")).strip():
+            continue
+        try:
             resultado.append(Orcamento.from_dict(r))
+        except ValueError:
+            continue
     return resultado
 
 
 def carregar_itens(servico: SheetsService) -> list[ItemCusto]:
-    resultado = []
+    resultado: list[ItemCusto] = []
     for r in servico.listar("itens_custo"):
-        if str(r.get("id", "")).strip():
+        if not str(r.get("id", "")).strip():
+            continue
+        try:
             resultado.append(ItemCusto.from_dict(r))
+        except ValueError:
+            continue
     return resultado
 
 
 # ==============================================================================
-# Geração de PDF (mesmo padrão de 4_Contratos.py, com tratamento de 0 revisões)
+# Geração de PDF (padrão SofiM com suporte a 0 revisões)
 # ==============================================================================
 
 
@@ -402,7 +437,7 @@ def gerar_pdf_orcamento(
     pdf.ln(12)
 
     limite_rev = int(orcamento.limite_revisoes)
-    valor_extra = orcamento.valor_revisao_extra
+    valor_extra = float(orcamento.valor_revisao_extra)
     pdf.set_fill_color(245, 245, 247)
     pdf.set_font("Helvetica", "B", 10)
     pdf.set_text_color(29, 29, 31)
@@ -456,12 +491,12 @@ def _registrar_linha(
     st.session_state[f"{prefixo}_seq"] = seq
     rid = str(seq)
 
-    unid_norm = unidade if unidade in UNIDADES_SERVICO else "serviço"
-    st.session_state[f"{prefixo}_{tag}_desc_{rid}"] = descricao
+    unid_norm = str(unidade or "").strip() or "serviço"
+    st.session_state[f"{prefixo}_{tag}_desc_{rid}"] = str(descricao or "")
     st.session_state[f"{prefixo}_{tag}_qtd_{rid}"] = float(quantidade)
     st.session_state[f"{prefixo}_{tag}_unid_{rid}"] = unid_norm
     st.session_state[f"{prefixo}_{tag}_val_{rid}"] = float(valor_unitario)
-    return {"rid": rid, "categoria": categoria}
+    return {"rid": rid, "categoria": str(categoria or "").strip() or "serviço"}
 
 
 def preparar_estado_modal(
@@ -542,19 +577,25 @@ def _cb_add_servico_catalogo(
     st.session_state[f"{prefixo}_servicos"].append(linha)
 
 
-def _cb_add_linha(prefixo: str, tag: str, chave_lista: str, categoria: str, unidade: str) -> None:
+def _cb_add_linha(
+    prefixo: str, tag: str, chave_lista: str, categoria: str, unidade: str
+) -> None:
     linha = _registrar_linha(prefixo, tag, "", categoria, 1.0, unidade, 0.0)
     st.session_state[f"{prefixo}_{chave_lista}"].append(linha)
 
 
-def _cb_remover_linha(prefixo: str, chave_lista: str, rid: str) -> None:
+def _cb_remover_linha(prefixo: str, tag: str, chave_lista: str, rid: str) -> None:
     lista = st.session_state.get(f"{prefixo}_{chave_lista}", [])
     st.session_state[f"{prefixo}_{chave_lista}"] = [
         item for item in lista if item["rid"] != rid
     ]
+    for campo in ("desc", "qtd", "unid", "val"):
+        st.session_state.pop(f"{prefixo}_{tag}_{campo}_{rid}", None)
 
 
-def _renderizar_linhas_itens(prefixo: str, tag: str, chave_lista: str, placeholder: str) -> list[dict]:
+def _renderizar_linhas_itens(
+    prefixo: str, tag: str, chave_lista: str, placeholder: str
+) -> list[dict]:
     lista = st.session_state.get(f"{prefixo}_{chave_lista}", [])
     if not lista:
         st.caption("Nenhum item adicionado ainda.")
@@ -570,6 +611,13 @@ def _renderizar_linhas_itens(prefixo: str, tag: str, chave_lista: str, placehold
     coletados = []
     for item in lista:
         rid = item["rid"]
+        unid_salva = str(
+            st.session_state.get(f"{prefixo}_{tag}_unid_{rid}", "serviço")
+        ).strip()
+        opcoes_unid = list(UNIDADES_SERVICO)
+        if unid_salva and unid_salva not in opcoes_unid:
+            opcoes_unid.append(unid_salva)
+
         c = st.columns([2.8, 0.9, 1.1, 1.2, 0.45], vertical_alignment="center")
         desc = c[0].text_input(
             "Descrição",
@@ -587,7 +635,7 @@ def _renderizar_linhas_itens(prefixo: str, tag: str, chave_lista: str, placehold
         )
         unid = c[2].selectbox(
             "Unidade",
-            options=list(UNIDADES_SERVICO),
+            options=opcoes_unid,
             key=f"{prefixo}_{tag}_unid_{rid}",
             label_visibility="collapsed",
         )
@@ -605,15 +653,15 @@ def _renderizar_linhas_itens(prefixo: str, tag: str, chave_lista: str, placehold
             key=f"rm_{prefixo}_{tag}_{rid}",
             help="Remover item",
             on_click=_cb_remover_linha,
-            args=(prefixo, chave_lista, rid),
+            args=(prefixo, tag, chave_lista, rid),
         )
         coletados.append(
             {
-                "descricao": desc,
+                "descricao": desc or "",
                 "categoria": item["categoria"],
-                "quantidade": qtd,
+                "quantidade": float(qtd or 0.0),
                 "unidade": unid,
-                "valor_unitario": val,
+                "valor_unitario": float(val or 0.0),
                 "tipo_item": "servico" if tag == "s" else "custo_variavel",
             }
         )
@@ -705,6 +753,11 @@ def abrir_modal_orcamento(
         key=f"{prefixo}_margem",
     )
 
+    margem_num = float(margem_percentual or 0.0)
+    rev_lim_num = int(limite_revisoes or 0)
+    rev_val_num = float(valor_revisao_extra or 0.0)
+    data_iso = (data_criacao or date.today()).isoformat()
+
     st.markdown("---")
     st.markdown("**Serviços**")
 
@@ -770,18 +823,16 @@ def abrir_modal_orcamento(
         if i["descricao"].strip()
     )
     custo_total = custo_serv + custo_var
-    valor_final = custo_total * (1 + float(margem_percentual) / 100)
+    valor_final = custo_total * (1 + margem_num / 100)
 
     st.markdown(
-        f"""
-        <div class='resumo-box'>
-          <div class='resumo-linha'><span>Subtotal serviços</span><span>{formatar_moeda(custo_serv)}</span></div>
-          <div class='resumo-linha'><span>Subtotal custos variáveis</span><span>{formatar_moeda(custo_var)}</span></div>
-          <div class='resumo-linha'><span>Custo base total</span><span>{formatar_moeda(custo_total)}</span></div>
-          <div class='resumo-linha'><span>Margem ({float(margem_percentual):.2f}%)</span><span>{formatar_moeda(valor_final - custo_total)}</span></div>
-          <div class='resumo-total'><span>Investimento final ao cliente</span><span>{formatar_moeda(valor_final)}</span></div>
-        </div>
-        """,
+        "<div class='resumo-box'>"
+        f"<div class='resumo-linha'><span>Subtotal serviços</span><span>{formatar_moeda(custo_serv)}</span></div>"
+        f"<div class='resumo-linha'><span>Subtotal custos variáveis</span><span>{formatar_moeda(custo_var)}</span></div>"
+        f"<div class='resumo-linha'><span>Custo base total</span><span>{formatar_moeda(custo_total)}</span></div>"
+        f"<div class='resumo-linha'><span>Margem ({margem_num:.2f}%)</span><span>{formatar_moeda(valor_final - custo_total)}</span></div>"
+        f"<div class='resumo-total'><span>Investimento final ao cliente</span><span>{formatar_moeda(valor_final)}</span></div>"
+        "</div>",
         unsafe_allow_html=True,
     )
 
@@ -794,46 +845,52 @@ def abrir_modal_orcamento(
     )
 
     if eh_edicao:
-        itens_preview = [
-            ItemCusto(
-                id=f"TMP-{idx}",
-                orcamento_id=orcamento_edicao.id,
-                descricao=i["descricao"].strip(),
-                categoria=i["categoria"],
-                quantidade=i["quantidade"],
-                unidade=i["unidade"],
-                valor_unitario=i["valor_unitario"],
-                tipo_item=i["tipo_item"],
+        try:
+            itens_preview = [
+                ItemCusto(
+                    id=f"TMP-{idx}",
+                    orcamento_id=orcamento_edicao.id,
+                    descricao=i["descricao"].strip(),
+                    categoria=i["categoria"],
+                    quantidade=i["quantidade"],
+                    unidade=i["unidade"],
+                    valor_unitario=i["valor_unitario"],
+                    tipo_item=i["tipo_item"],
+                )
+                for idx, i in enumerate(
+                    servicos_coletados + variaveis_coletadas, start=1
+                )
+                if i["descricao"].strip()
+            ]
+            orc_preview = Orcamento(
+                id=orcamento_edicao.id,
+                cliente_id=cliente_id,
+                descricao=(descricao or "").strip() or orcamento_edicao.descricao,
+                margem_percentual=margem_num,
+                data_criacao=data_iso,
+                status=status,
+                ativo=orcamento_edicao.ativo,
+                limite_revisoes=rev_lim_num,
+                valor_revisao_extra=rev_val_num,
+                local_servico=(local_servico or "").strip(),
             )
-            for idx, i in enumerate(servicos_coletados + variaveis_coletadas, start=1)
-            if i["descricao"].strip()
-        ]
-        orc_preview = Orcamento(
-            id=orcamento_edicao.id,
-            cliente_id=cliente_id,
-            descricao=descricao.strip() or orcamento_edicao.descricao,
-            margem_percentual=float(margem_percentual),
-            data_criacao=data_criacao.isoformat(),
-            status=status,
-            ativo=orcamento_edicao.ativo,
-            limite_revisoes=int(limite_revisoes),
-            valor_revisao_extra=float(valor_revisao_extra),
-            local_servico=local_servico.strip(),
-        )
-        pdf_bytes = gerar_pdf_orcamento(
-            orc_preview, itens_preview, mapa_clientes.get(cliente_id, cliente_id)
-        )
-        acoes[1].download_button(
-            "Baixar PDF",
-            data=pdf_bytes,
-            file_name=f"{orcamento_edicao.id}_Orcamento.pdf",
-            mime="application/pdf",
-            use_container_width=True,
-            key=f"{prefixo}_baixar_pdf",
-        )
+            pdf_bytes = gerar_pdf_orcamento(
+                orc_preview, itens_preview, mapa_clientes.get(cliente_id, cliente_id)
+            )
+            acoes[1].download_button(
+                "Baixar PDF",
+                data=pdf_bytes,
+                file_name=f"{orcamento_edicao.id}_Orcamento.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+                key=f"{prefixo}_baixar_pdf",
+            )
+        except ValueError as erro:
+            acoes[1].caption(str(erro))
 
     if salvar:
         try:
+            limpar_cache()
             orc_id = (
                 orcamento_edicao.id
                 if eh_edicao
@@ -842,14 +899,14 @@ def abrir_modal_orcamento(
             novo_orc = Orcamento(
                 id=orc_id,
                 cliente_id=cliente_id,
-                descricao=descricao,
-                margem_percentual=float(margem_percentual),
-                data_criacao=data_criacao.isoformat(),
+                descricao=descricao or "",
+                margem_percentual=margem_num,
+                data_criacao=data_iso,
                 status=status,
                 ativo=orcamento_edicao.ativo if eh_edicao else True,
-                limite_revisoes=int(limite_revisoes),
-                valor_revisao_extra=float(valor_revisao_extra),
-                local_servico=local_servico,
+                limite_revisoes=rev_lim_num,
+                valor_revisao_extra=rev_val_num,
+                local_servico=local_servico or "",
             )
 
             todos_brutos = servicos_coletados + variaveis_coletadas
@@ -862,20 +919,19 @@ def abrir_modal_orcamento(
                 if codigo.upper().startswith("ITC-") and codigo[4:].isdigit():
                     prox_num = max(prox_num, int(codigo[4:]) + 1)
 
-            novos_itens = []
-            for idx, i in enumerate(itens_validos_brutos):
-                novos_itens.append(
-                    ItemCusto(
-                        id=f"ITC-{prox_num + idx:03d}",
-                        orcamento_id=orc_id,
-                        descricao=i["descricao"],
-                        categoria=i["categoria"],
-                        quantidade=i["quantidade"],
-                        unidade=i["unidade"],
-                        valor_unitario=i["valor_unitario"],
-                        tipo_item=i["tipo_item"],
-                    )
+            novos_itens = [
+                ItemCusto(
+                    id=f"ITC-{prox_num + idx:03d}",
+                    orcamento_id=orc_id,
+                    descricao=i["descricao"],
+                    categoria=i["categoria"],
+                    quantidade=i["quantidade"],
+                    unidade=i["unidade"],
+                    valor_unitario=i["valor_unitario"],
+                    tipo_item=i["tipo_item"],
                 )
+                for idx, i in enumerate(itens_validos_brutos)
+            ]
 
             with st.spinner("Salvando orçamento na planilha..."):
                 if eh_edicao:
@@ -914,7 +970,9 @@ def abrir_modal_pdf(
     orcamento: Orcamento, itens: list[ItemCusto], nome_cliente: str
 ) -> None:
     st.markdown(f"**{orcamento.descricao}** ({orcamento.id})")
-    st.caption(f"Cliente: {nome_cliente} · Revisões incluídas: {int(orcamento.limite_revisoes)}")
+    st.caption(
+        f"Cliente: {nome_cliente} · Revisões incluídas: {int(orcamento.limite_revisoes)}"
+    )
     pdf_bytes = gerar_pdf_orcamento(orcamento, itens, nome_cliente)
     st.download_button(
         "Baixar PDF da proposta",
@@ -933,11 +991,11 @@ def abrir_modal_pdf(
 
 
 def main() -> None:
-    st.markdown(CSS_ORCAMENTOS, unsafe_allow_html=True)
-
-    servico = SheetsService()
+    servico = obter_servico()
     exigir_login(servico)
     garantir_tabelas(servico)
+
+    st.markdown(CSS_ORCAMENTOS, unsafe_allow_html=True)
 
     mensagem = st.session_state.pop("orc_flash", None)
     if mensagem:
@@ -951,7 +1009,7 @@ def main() -> None:
 
     mapa_clientes = {c.id: c.nome_empresa for c in clientes}
 
-    topo = st.columns([3.0, 1.0], vertical_alignment="bottom")
+    topo = st.columns([2.85, 0.3, 1.0], vertical_alignment="bottom")
     topo[0].markdown(
         "<div class='cabecalho-pagina'>"
         "<div class='sobretitulo'>Comercial</div>"
@@ -960,14 +1018,20 @@ def main() -> None:
         "</div>",
         unsafe_allow_html=True,
     )
-    if topo[1].button("+ Novo orçamento", type="primary", use_container_width=True):
+    if topo[1].button(
+        "",
+        icon=":material/refresh:",
+        key="atualizar_orcamentos",
+        help="Atualizar dados da planilha",
+    ):
+        limpar_cache()
+        st.rerun()
+    if topo[2].button("+ Novo orçamento", type="primary", use_container_width=True):
         preparar_estado_modal("orc_novo", None, [], [c for c in clientes if c.ativo])
         abrir_modal_orcamento(servico, clientes, servicos_catalogo, config, None)
 
     ativos = [o for o in orcamentos if o.ativo]
-    em_aberto = [
-        o for o in ativos if o.status.lower() in ("rascunho", "enviado")
-    ]
+    em_aberto = [o for o in ativos if o.status.lower() in ("rascunho", "enviado")]
     aprovados = [o for o in ativos if o.status.lower() == "aprovado"]
     valor_aprovados = sum(
         calcular_totais(itens_do_orcamento(o.id, itens), o.margem_percentual)[3]
@@ -982,10 +1046,15 @@ def main() -> None:
 
     st.markdown("")
     filtros = st.columns([2.4, 1.2, 1.0], vertical_alignment="bottom")
-    busca = filtros[0].text_input(
-        "Buscar",
-        placeholder="Código, descrição, cliente ou local...",
-    ).strip().lower()
+    busca = (
+        filtros[0]
+        .text_input(
+            "Buscar",
+            placeholder="Código, descrição, cliente ou local...",
+        )
+        .strip()
+        .lower()
+    )
     filtro_status = filtros[1].selectbox(
         "Status",
         options=["Todos"] + STATUS_OPCOES,
@@ -1012,16 +1081,20 @@ def main() -> None:
         f"<div style='flex:{peso};'>{rotulo}</div>"
         for peso, rotulo in zip(COLUNAS_TABELA, ROTULOS_TABELA)
     )
-    st.markdown(f"<div class='cabecalho-tabela'>{cabecalho_html}</div>", unsafe_allow_html=True)
+    st.markdown(
+        f"<div class='cabecalho-tabela'>{cabecalho_html}</div>",
+        unsafe_allow_html=True,
+    )
 
     if not lista_filtrada:
         st.markdown(
             "<div class='vazio'>Nenhum orçamento encontrado com os filtros atuais.</div>",
             unsafe_allow_html=True,
         )
+        st.caption("SofiM · Gestão para quem transforma.")
         return
 
-    for orc in lista_filtrada:
+    for idx, orc in enumerate(lista_filtrada):
         nome_cli = mapa_clientes.get(orc.cliente_id, orc.cliente_id)
         itens_orc = itens_do_orcamento(orc.id, itens)
         _, _, _, total_final = calcular_totais(itens_orc, orc.margem_percentual)
@@ -1032,7 +1105,7 @@ def main() -> None:
         colunas[0].markdown(
             f"<div class='celula-nome'>{texto_seguro(orc.descricao)}"
             f"<div class='celula-codigo'>{texto_seguro(orc.id)}{sub_local}{sufixo_arq}</div>"
-            f"</div>",
+            "</div>",
             unsafe_allow_html=True,
         )
         colunas[1].markdown(
@@ -1050,15 +1123,30 @@ def main() -> None:
         colunas[4].markdown(html_etiqueta_status(orc.status), unsafe_allow_html=True)
 
         b1, b2, b3 = colunas[5].columns(3)
-        if b1.button("", icon=":material/edit:", key=f"orc_edit_{orc.id}", help="Editar"):
+        if b1.button(
+            "",
+            icon=":material/edit:",
+            key=f"orc_edit_{orc.id}_{idx}",
+            help="Editar",
+        ):
             preparar_estado_modal("orc_edit", orc, itens_orc, clientes)
             abrir_modal_orcamento(servico, clientes, servicos_catalogo, config, orc)
 
-        if b2.button("", icon=":material/picture_as_pdf:", key=f"orc_pdf_{orc.id}", help="Gerar PDF"):
+        if b2.button(
+            "",
+            icon=":material/picture_as_pdf:",
+            key=f"orc_pdf_{orc.id}_{idx}",
+            help="Gerar PDF",
+        ):
             abrir_modal_pdf(orc, itens_orc, nome_cli)
 
         if orc.ativo:
-            if b3.button("", icon=":material/archive:", key=f"orc_del_{orc.id}", help="Arquivar"):
+            if b3.button(
+                "",
+                icon=":material/archive:",
+                key=f"orc_del_{orc.id}_{idx}",
+                help="Arquivar",
+            ):
                 try:
                     servico.atualizar("orcamentos", orc.id, {"ativo": False})
                     st.session_state["orc_flash"] = f"Orçamento {orc.id} arquivado."
@@ -1066,7 +1154,12 @@ def main() -> None:
                 except Exception as erro:
                     st.error(f"Não foi possível arquivar: {erro}")
         else:
-            if b3.button("", icon=":material/unarchive:", key=f"orc_rest_{orc.id}", help="Restaurar"):
+            if b3.button(
+                "",
+                icon=":material/unarchive:",
+                key=f"orc_rest_{orc.id}_{idx}",
+                help="Restaurar",
+            ):
                 try:
                     servico.atualizar("orcamentos", orc.id, {"ativo": True})
                     st.session_state["orc_flash"] = f"Orçamento {orc.id} restaurado."
@@ -1078,6 +1171,8 @@ def main() -> None:
             "<hr style='margin:0; border:none; border-top:1px solid #e0e0e0;'>",
             unsafe_allow_html=True,
         )
+
+    st.caption("SofiM · Gestão para quem transforma.")
 
 
 main()
