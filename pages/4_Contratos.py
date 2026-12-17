@@ -30,7 +30,7 @@ CABECALHO_CONTRATOS = [
     "ativo",
 ]
 
-COLUNAS_PENDENTES = [1.8, 1.3, 0.9, 1.0, 1.15]
+COLUNAS_PENDENTES = [2.0, 1.4, 0.9, 1.0, 0.45]
 ROTULOS_PENDENTES = ["Orçamento aprovado", "Cliente", "Data", "Valor final", ""]
 
 COLUNAS_GERADOS = [1.35, 1.1, 0.8, 0.85, 1.1, 1.1, 0.8]
@@ -112,6 +112,27 @@ CSS_CONTRATOS = """
     color: #1d1d1f;
 }
 .resumo-contrato span { color: #6e6e73; }
+
+/* Botão de upload da linha (mesmo padrão dos ícones de Clientes e Orçamentos) */
+[class*="st-key-subir_docs_"] {
+    display: flex;
+    justify-content: flex-end;
+}
+[class*="st-key-subir_docs_"] button {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 6px 8px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    border-radius: 8px !important;
+    color: #0066cc !important;
+    overflow: visible !important;
+}
+[class*="st-key-subir_docs_"] button:hover {
+    background: #e8f1fb !important;
+    color: #004c99 !important;
+}
 
 [class*="st-key-atualizar_lista_contratos"] button {
     background: transparent !important;
@@ -597,10 +618,10 @@ def desenhar_pendentes(
                 unsafe_allow_html=True,
             )
             if c_acao.button(
-                "Subir documentos",
+                "",
+                icon=":material/cloud_upload:",
                 key=f"subir_docs_{id_orc}_{idx}",
-                type="primary",
-                use_container_width=True,
+                help="Subir contrato e Nota Fiscal",
             ):
                 abrir_modal_documentos(orc, cliente, itens)
 
