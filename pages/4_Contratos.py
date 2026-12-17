@@ -161,6 +161,36 @@ def obter_servico() -> SheetsService:
     return SheetsService()
 
 
+@st.cache_data(ttl=30)
+def carregar_valores_contratos(_servico: SheetsService) -> dict[str, float]:
+    """Lê 'valor_total' sem formatação regional para preservar casas decimais."""
+    try:
+        ws = _servico.planilha.worksheet("contratos")
+        linhas = ws.get_values(value_render_option="UNFORMATTED_VALUE")
+    except Exception:
+        return {}
+
+    if len(linhas) < 2:
+        return {}
+
+    cabecalho = [str(c).strip() for c in linhas[0]]
+    if "id" not in cabecalho or "valor_total" not in cabecalho:
+        return {}
+
+    idx_id = cabecalho.index("id")
+    idx_val = cabecalho.index("valor_total")
+
+    mapa: dict[str, float] = {}
+    for linha in linhas[1:]:
+        if idx_id >= len(linha) or idx_val >= len(linha):
+            continue
+        cid = texto_puro(linha[idx_id])
+        bruto = linha[idx_val]
+        if cid and bruto is not None and texto_puro(bruto) != "":
+            mapa[cid] = para_numero(bruto)
+    return mapa
+
+
 def garantir_aba_contratos(servico: SheetsService) -> None:
     """Garante que a aba 'contratos' exista e contenha todas as colunas esperadas."""
     try:
@@ -171,6 +201,7 @@ def garantir_aba_contratos(servico: SheetsService) -> None:
         )
         ws.append_row(CABECALHO_CONTRATOS, value_input_option="RAW")
         limpar_cache()
+        carregar_valores_contratos.clear()
         return
 
     cabecalho_bruto = ws.row_values(1)
@@ -181,6 +212,7 @@ def garantir_aba_contratos(servico: SheetsService) -> None:
             ws.add_cols(len(CABECALHO_CONTRATOS) - ws.col_count)
         ws.update(values=[CABECALHO_CONTRATOS], range_name="A1", raw=True)
         limpar_cache()
+        carregar_valores_contratos.clear()
         return
 
     faltantes = [c for c in CABECALHO_CONTRATOS if c not in cabecalho_atual]
@@ -190,6 +222,7 @@ def garantir_aba_contratos(servico: SheetsService) -> None:
             ws.add_cols(len(novo_cabecalho) - ws.col_count)
         ws.update(values=[novo_cabecalho], range_name="A1", raw=True)
         limpar_cache()
+        carregar_valores_contratos.clear()
 
 
 def proximo_codigo_contrato(servico: SheetsService) -> str:
@@ -220,12 +253,36 @@ def nome_arquivo_limpo(texto: str) -> str:
 
 
 def para_numero(valor: object) -> float:
-    """Converte texto monetário ou numérico (vírgula ou ponto) em float."""
-    texto = str(valor).strip().replace("R$", "").replace(" ", "")
+    """Converte número ou texto monetário (BR ou US) em float sem perder decimais."""
+    if isinstance(valor, bool) or valor is None:
+        return 0.0
+    if isinstance(valor, (int, float)):
+        return float(valor)
+
+    texto = (
+        str(valor)
+        .strip()
+        .replace("R$", "")
+        .replace(" ", "")
+        .replace("\u00a0", "")
+    )
     if not texto:
         return 0.0
-    if "," in texto:
-        texto = texto.replace(".", "").replace(",", ".")
+
+    if "," in texto and "." in texto:
+        if texto.rfind(",") > texto.rfind("."):
+            texto = texto.replace(".", "").replace(",", ".")
+        else:
+            texto = texto.replace(",", "")
+    elif "," in texto:
+        texto = (
+            texto.replace(",", ".")
+            if texto.count(",") == 1
+            else texto.replace(",", "")
+        )
+    elif texto.count(".") > 1:
+        texto = texto.replace(".", "")
+
     try:
         return float(texto)
     except ValueError:
@@ -522,6 +579,9 @@ def abrir_modal_documentos(orcamento: dict, cliente: dict, itens: list) -> None:
                     {"status": "Contrato gerado"},
                 )
 
+                limpar_cache()
+                carregar_valores_contratos.clear()
+
                 st.session_state["aviso"] = (
                     f"Documentos salvos ({novo_ctr_id})! Pasta '{nome_pasta}' criada no "
                     "Google Drive com Orçamento, Contrato e Nota Fiscal."
@@ -577,6 +637,7 @@ def desenhar_pendentes(
             help="Atualizar fila",
         ):
             limpar_cache()
+            carregar_valores_contratos.clear()
             st.rerun()
 
         desenhar_tabela_cabecalho(COLUNAS_PENDENTES, ROTULOS_PENDENTES)
@@ -626,7 +687,11 @@ def desenhar_pendentes(
                 abrir_modal_documentos(orc, cliente, itens)
 
 
-def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
+def desenhar_gerados(
+    contratos: list,
+    mapa_clientes: dict,
+    valores_reais: dict[str, float] | None = None,
+) -> None:
     """Bloco 2: Histórico de pacotes arquivados com acesso direto à pasta do Drive."""
     with st.container(border=True):
         titulo, btn_atualizar, campo_busca = st.columns(
@@ -640,6 +705,7 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
             help="Atualizar documentos arquivados",
         ):
             limpar_cache()
+            carregar_valores_contratos.clear()
             st.rerun()
         busca = campo_busca.text_input(
             "Buscar",
@@ -676,17 +742,23 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
             return
 
         for ctr in reversed(ativos):
+            cid = texto_puro(ctr.get("id"))
             cliente = mapa_clientes.get(str(ctr.get("cliente_id")), {})
             nome_cliente = (
                 texto_puro(cliente.get("nome_empresa")) or str(ctr.get("cliente_id"))
             )
             url_drive = texto_puro(ctr.get("pasta_drive_url"))
+            valor_ctr = (
+                valores_reais[cid]
+                if valores_reais and cid in valores_reais
+                else para_numero(ctr.get("valor_total"))
+            )
 
             c_ctr, c_cli, c_data, c_val, c_doc, c_nf, c_drive = st.columns(
                 COLUNAS_GERADOS, vertical_alignment="center"
             )
             c_ctr.markdown(
-                f"<div class='celula-nome'>{texto_seguro(ctr.get('id'))}"
+                f"<div class='celula-nome'>{texto_seguro(cid)}"
                 f"<div class='celula-sub'>Ref. {texto_seguro(ctr.get('orcamento_id'))}</div></div>",
                 unsafe_allow_html=True,
             )
@@ -699,7 +771,7 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
                 unsafe_allow_html=True,
             )
             c_val.markdown(
-                f"<div class='celula-forte'>{formatar_moeda(para_numero(ctr.get('valor_total')))}</div>",
+                f"<div class='celula-forte'>{formatar_moeda(valor_ctr)}</div>",
                 unsafe_allow_html=True,
             )
             c_doc.markdown(
@@ -735,6 +807,7 @@ def main() -> None:
     itens = servico.listar("itens_custo")
     clientes = servico.listar("clientes")
     contratos = servico.listar("contratos")
+    valores_reais = carregar_valores_contratos(servico)
 
     mapa_clientes = {str(c.get("id")): c for c in clientes}
     aprovados = [
@@ -746,7 +819,7 @@ def main() -> None:
     desenhar_cabecalho()
     desenhar_pendentes(aprovados, mapa_clientes, itens)
     st.write("")
-    desenhar_gerados(contratos, mapa_clientes)
+    desenhar_gerados(contratos, mapa_clientes, valores_reais)
     st.caption("SofiM · Gestão para quem transforma.")
 
 
