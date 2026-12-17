@@ -9,7 +9,7 @@ from fpdf import FPDF
 
 from crm_sofim.services.auth_service import exigir_login
 from crm_sofim.services.drive_service import enviar_pacote_contrato
-from crm_sofim.services.sheets_service import SheetsService
+from crm_sofim.services.sheets_service import SheetsService, limpar_cache
 from crm_sofim.ui.tema import aplicar_tema
 
 # ==============================================================================
@@ -68,6 +68,13 @@ CSS_CONTRATOS = """
     margin-top: 8px;
 }
 .celula { padding: 10px 0; font-size: 15px; color: #1d1d1f; }
+.celula-nf {
+    padding: 10px 0;
+    font-size: 13px;
+    color: #1d1d1f;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+}
 .celula-forte { padding: 10px 0; font-size: 15px; color: #1d1d1f; font-weight: 600; }
 .celula-nome {
     padding: 6px 0 6px 16px;
@@ -128,14 +135,34 @@ def obter_servico() -> SheetsService:
 
 
 def garantir_aba_contratos(servico: SheetsService) -> None:
-    """Cria a aba 'contratos' na planilha caso ela ainda não exista."""
+    """Garante que a aba 'contratos' exista e tenha todas as colunas esperadas."""
     try:
-        servico.planilha.worksheet("contratos")
+        ws = servico.planilha.worksheet("contratos")
     except gspread.WorksheetNotFound:
         ws = servico.planilha.add_worksheet(
             title="contratos", rows=200, cols=len(CABECALHO_CONTRATOS)
         )
         ws.append_row(CABECALHO_CONTRATOS, value_input_option="RAW")
+        limpar_cache()
+        return
+
+    cabecalho_bruto = ws.row_values(1)
+    cabecalho_atual = [str(c).strip() for c in cabecalho_bruto]
+
+    if not any(cabecalho_atual):
+        if len(CABECALHO_CONTRATOS) > ws.col_count:
+            ws.add_cols(len(CABECALHO_CONTRATOS) - ws.col_count)
+        ws.update(values=[CABECALHO_CONTRATOS], range_name="A1", raw=True)
+        limpar_cache()
+        return
+
+    faltantes = [c for c in CABECALHO_CONTRATOS if c not in cabecalho_atual]
+    if faltantes or cabecalho_atual != cabecalho_bruto:
+        novo_cabecalho = cabecalho_atual + faltantes
+        if len(novo_cabecalho) > ws.col_count:
+            ws.add_cols(len(novo_cabecalho) - ws.col_count)
+        ws.update(values=[novo_cabecalho], range_name="A1", raw=True)
+        limpar_cache()
 
 
 def proximo_codigo_contrato(servico: SheetsService) -> str:
@@ -149,11 +176,13 @@ def proximo_codigo_contrato(servico: SheetsService) -> str:
 
 
 def texto_seguro(valor: object) -> str:
+    """Escapa texto para HTML seguro e exibe travessão quando vazio."""
     texto = str(valor).strip() if valor is not None else ""
     return html.escape(texto) if texto else "—"
 
 
 def texto_puro(valor: object) -> str:
+    """Converte qualquer valor em string limpa."""
     return "" if valor is None else str(valor).strip()
 
 
@@ -164,6 +193,7 @@ def nome_arquivo_limpo(texto: str) -> str:
 
 
 def para_numero(valor: object) -> float:
+    """Converte texto monetário ou numérico (vírgula ou ponto) em float."""
     texto = str(valor).strip().replace("R$", "").replace(" ", "")
     if not texto:
         return 0.0
@@ -176,11 +206,13 @@ def para_numero(valor: object) -> float:
 
 
 def formatar_moeda(valor: float) -> str:
+    """Formata float no padrão monetário brasileiro."""
     texto = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"R$ {texto}"
 
 
 def formatar_data(valor: object) -> str:
+    """Converte data ISO (AAAA-MM-DD) para DD/MM/AAAA."""
     texto = str(valor).strip() if valor is not None else ""
     if not texto:
         return "—"
@@ -191,6 +223,7 @@ def formatar_data(valor: object) -> str:
 
 
 def esta_ativo(registro: dict) -> bool:
+    """Retorna False apenas se o registro estiver desativado logicamente."""
     return str(registro.get("ativo", True)).strip().lower() not in (
         "false",
         "0",
@@ -200,6 +233,7 @@ def esta_ativo(registro: dict) -> bool:
 
 
 def itens_do_orcamento(orcamento: dict, itens: list) -> list:
+    """Filtra os itens pertencentes ao orçamento informado."""
     id_orcamento = str(orcamento.get("id"))
     return [i for i in itens if str(i.get("orcamento_id")) == id_orcamento]
 
@@ -224,6 +258,7 @@ def calcular_totais_orcamento(orcamento: dict, itens: list) -> tuple[float, floa
 
 
 def formatar_documento(valor: object) -> str:
+    """Formata CPF ou CNPJ com pontuação."""
     digitos = "".join(c for c in str(valor or "") if c.isdigit())
     if not digitos:
         return "Não informado"
@@ -239,8 +274,20 @@ def formatar_documento(valor: object) -> str:
 # ==============================================================================
 
 def texto_pdf(valor: object) -> str:
+    """Normaliza caracteres fora do Latin-1 para exibição segura no FPDF."""
     texto = str(valor).strip() if valor is not None else ""
-    texto = texto.replace("—", "-").replace("–", "-")
+    substituicoes = {
+        "—": "-",
+        "–": "-",
+        "•": "-",
+        "“": '"',
+        "”": '"',
+        "’": "'",
+        "‘": "'",
+        "\u00a0": " ",
+    }
+    for antigo, novo in substituicoes.items():
+        texto = texto.replace(antigo, novo)
     return texto.encode("latin-1", "replace").decode("latin-1")
 
 
@@ -317,6 +364,10 @@ def gerar_pdf_orcamento(orcamento: dict, itens: list, nome_cliente: str) -> byte
         pdf.cell(larguras[3], 8, formatar_moeda(valor_cliente_item), align="R")
         pdf.ln()
 
+    if not servicos_orc:
+        pdf.cell(0, 8, texto_pdf("Nenhum serviço listado nesta proposta."))
+        pdf.ln()
+
     pdf.ln(4)
     largura_rotulo = sum(larguras[:3])
     pdf.set_font("Helvetica", "B", 13)
@@ -325,7 +376,7 @@ def gerar_pdf_orcamento(orcamento: dict, itens: list, nome_cliente: str) -> byte
     pdf.cell(larguras[3], 10, formatar_moeda(total_final), align="R")
     pdf.ln(12)
 
-    limite_rev = int(float(orcamento.get("limite_revisoes") or 3))
+    limite_rev = int(para_numero(orcamento.get("limite_revisoes") or 3))
     valor_extra = para_numero(orcamento.get("valor_revisao_extra"))
     pdf.set_fill_color(245, 245, 247)
     pdf.set_font("Helvetica", "B", 10)
@@ -421,10 +472,14 @@ def gerar_pdf_contrato(
     bloco_clausula("1. DAS PARTES", texto_partes)
 
     # 2. Objeto e Serviços
-    lista_servicos = "\n".join(
-        f"• {texto_puro(s.get('descricao'))} ({para_numero(s.get('quantidade')):g} {texto_puro(s.get('unidade'))})"
-        for s in servicos_orc
-    )
+    if servicos_orc:
+        lista_servicos = "\n".join(
+            f"- {texto_puro(s.get('descricao'))} ({para_numero(s.get('quantidade')):g} {texto_puro(s.get('unidade'))})"
+            for s in servicos_orc
+        )
+    else:
+        lista_servicos = "- Conforme escopo descrito acima."
+
     texto_objeto = (
         f"{dados_contrato['escopo']}\n\n"
         f"Serviços contemplados neste contrato:\n{lista_servicos}\n"
@@ -447,7 +502,7 @@ def gerar_pdf_contrato(
     bloco_clausula("4. DO INVESTIMENTO E CONDIÇÕES DE PAGAMENTO", texto_pagamento)
 
     # 5. Revisões
-    limite_rev = int(float(orcamento.get("limite_revisoes") or 3))
+    limite_rev = int(para_numero(orcamento.get("limite_revisoes") or 3))
     valor_extra = para_numero(orcamento.get("valor_revisao_extra"))
     texto_rev = (
         f"Estão inclusas até {limite_rev} rodada(s) de alterações/revisões sem custo adicional. "
@@ -457,7 +512,9 @@ def gerar_pdf_contrato(
 
     # 6. Cláusulas adicionais (se houver)
     if dados_contrato.get("clausulas_extras", "").strip():
-        bloco_clausula("6. DISPOSIÇÕES ESPECÍFICAS", dados_contrato["clausulas_extras"].strip())
+        bloco_clausula(
+            "6. DISPOSIÇÕES ESPECÍFICAS", dados_contrato["clausulas_extras"].strip()
+        )
 
     pdf.ln(4)
     pdf.set_font("Helvetica", "", 10)
@@ -491,7 +548,9 @@ def abrir_modal_contrato(orcamento: dict, cliente: dict, itens: list) -> None:
     """Exibe formulário editável do contrato, upload de NF e salva tudo no Drive."""
     servico = obter_servico()
     id_orc = texto_puro(orcamento.get("id"))
-    nome_cliente = texto_puro(cliente.get("nome_empresa")) or str(orcamento.get("cliente_id"))
+    nome_cliente = (
+        texto_puro(cliente.get("nome_empresa")) or str(orcamento.get("cliente_id"))
+    )
     _, _, valor_total = calcular_totais_orcamento(orcamento, itens)
 
     st.markdown(
@@ -551,6 +610,7 @@ def abrir_modal_contrato(orcamento: dict, cliente: dict, itens: list) -> None:
 
         with st.spinner("Gerando PDFs e salvando pacote no Google Drive..."):
             try:
+                garantir_aba_contratos(servico)
                 novo_ctr_id = proximo_codigo_contrato(servico)
                 dados_contrato = {
                     "data_contrato": data_contrato.isoformat(),
@@ -588,7 +648,7 @@ def abrir_modal_contrato(orcamento: dict, cliente: dict, itens: list) -> None:
                 ]
 
                 retorno_drive = enviar_pacote_contrato(nome_pasta, arquivos_drive)
-                pasta_url = retorno_drive.get("pasta_url", "")
+                pasta_url = str(retorno_drive.get("pasta_url") or "").strip()
 
                 servico.inserir(
                     "contratos",
@@ -615,7 +675,8 @@ def abrir_modal_contrato(orcamento: dict, cliente: dict, itens: list) -> None:
                 )
 
                 st.session_state["aviso"] = (
-                    f"Contrato {novo_ctr_id} gerado! Pasta '{nome_pasta}' criada no Google Drive com Orçamento, Contrato e Nota Fiscal."
+                    f"Contrato {novo_ctr_id} gerado! Pasta '{nome_pasta}' criada no "
+                    "Google Drive com Orçamento, Contrato e Nota Fiscal."
                 )
                 st.rerun()
             except Exception as erro:
@@ -627,6 +688,7 @@ def abrir_modal_contrato(orcamento: dict, cliente: dict, itens: list) -> None:
 # ==============================================================================
 
 def desenhar_cabecalho() -> None:
+    """Renderiza título e subtítulo da página."""
     st.markdown(
         "<div class='cabecalho-pagina'><div class='sobretitulo'>"
         "Fechamento</div><h1>Contratos</h1>"
@@ -637,6 +699,7 @@ def desenhar_cabecalho() -> None:
 
 
 def desenhar_tabela_cabecalho(colunas: list[float], rotulos: list[str]) -> None:
+    """Renderiza o cabeçalho das tabelas com as mesmas proporções das linhas."""
     colunas_html = "".join(
         f"<div style='flex:{peso};'>{rotulo}</div>"
         for peso, rotulo in zip(colunas, rotulos)
@@ -665,14 +728,15 @@ def desenhar_pendentes(
             key="atualizar_lista_contratos_pend",
             help="Atualizar fila",
         ):
-            st.cache_data.clear()
+            limpar_cache()
             st.rerun()
 
         desenhar_tabela_cabecalho(COLUNAS_PENDENTES, ROTULOS_PENDENTES)
 
         if not aprovados:
             st.markdown(
-                "<div class='vazio'>Nenhum orçamento aprovado pendente. Quando um orçamento for marcado como 'Aprovado', ele aparecerá aqui automaticamente.</div>",
+                "<div class='vazio'>Nenhum orçamento aprovado pendente. "
+                "Quando um orçamento for marcado como 'Aprovado', ele aparecerá aqui automaticamente.</div>",
                 unsafe_allow_html=True,
             )
             return
@@ -680,7 +744,9 @@ def desenhar_pendentes(
         for idx, orc in enumerate(aprovados):
             id_orc = texto_puro(orc.get("id"))
             cliente = mapa_clientes.get(str(orc.get("cliente_id")), {})
-            nome_cliente = texto_puro(cliente.get("nome_empresa")) or str(orc.get("cliente_id"))
+            nome_cliente = (
+                texto_puro(cliente.get("nome_empresa")) or str(orc.get("cliente_id"))
+            )
             _, _, valor_total = calcular_totais_orcamento(orc, itens)
 
             c_orc, c_cli, c_data, c_val, c_acao = st.columns(
@@ -715,12 +781,23 @@ def desenhar_pendentes(
 def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
     """Bloco 2: Histórico de contratos gerados com acesso direto à pasta do Drive."""
     with st.container(border=True):
-        titulo, campo_busca = st.columns([3, 2], vertical_alignment="center")
+        titulo, btn_atualizar, campo_busca = st.columns(
+            [2.7, 0.3, 2], vertical_alignment="center"
+        )
         titulo.markdown("**Contratos gerados**")
+        if btn_atualizar.button(
+            "",
+            icon=":material/refresh:",
+            key="atualizar_lista_contratos_gerados",
+            help="Atualizar contratos gerados",
+        ):
+            limpar_cache()
+            st.rerun()
         busca = campo_busca.text_input(
             "Buscar",
             placeholder="Buscar por contrato, orçamento ou cliente",
             label_visibility="collapsed",
+            key="busca_contratos",
         )
 
         desenhar_tabela_cabecalho(COLUNAS_GERADOS, ROTULOS_GERADOS)
@@ -735,7 +812,9 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
                 or termo in str(c.get("orcamento_id", "")).lower()
                 or termo
                 in str(
-                    mapa_clientes.get(str(c.get("cliente_id")), {}).get("nome_empresa", "")
+                    mapa_clientes.get(str(c.get("cliente_id")), {}).get(
+                        "nome_empresa", ""
+                    )
                 ).lower()
             ]
 
@@ -748,7 +827,9 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
 
         for ctr in reversed(ativos):
             cliente = mapa_clientes.get(str(ctr.get("cliente_id")), {})
-            nome_cliente = texto_puro(cliente.get("nome_empresa")) or str(ctr.get("cliente_id"))
+            nome_cliente = (
+                texto_puro(cliente.get("nome_empresa")) or str(ctr.get("cliente_id"))
+            )
             url_drive = texto_puro(ctr.get("pasta_drive_url"))
 
             c_ctr, c_cli, c_data, c_val, c_nf, c_drive = st.columns(
@@ -772,10 +853,10 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
                 unsafe_allow_html=True,
             )
             c_nf.markdown(
-                f"<div class='celula'>{texto_seguro(ctr.get('nome_nota_fiscal'))}</div>",
+                f"<div class='celula-nf'>{texto_seguro(ctr.get('nome_nota_fiscal'))}</div>",
                 unsafe_allow_html=True,
             )
-            if url_drive:
+            if url_drive.startswith(("http://", "https://")):
                 c_drive.link_button("Abrir Drive", url_drive, use_container_width=True)
             else:
                 c_drive.markdown("<div class='celula'>—</div>", unsafe_allow_html=True)
@@ -786,6 +867,7 @@ def desenhar_gerados(contratos: list, mapa_clientes: dict) -> None:
 # ==============================================================================
 
 def main() -> None:
+    """Monta a página de contratos."""
     servico = obter_servico()
     exigir_login(servico)
     garantir_aba_contratos(servico)
