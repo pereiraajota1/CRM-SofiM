@@ -27,6 +27,7 @@ def main() -> None:
         st.Page("pages/1_Clientes.py", title="Clientes", icon="👥"),
         st.Page("pages/2_Orcamentos.py", title="Orçamentos", icon="📄"),
         st.Page("pages/3_Servicos.py", title="Serviços", icon="🛠️"),
+        st.Page("pages/4_Contratos.py", title="Contratos", icon="📑"),
     ]
     navegacao = st.navigation(paginas)
 
